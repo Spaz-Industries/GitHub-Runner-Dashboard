@@ -7,11 +7,13 @@ import { snapshot } from './status.js';
 import { createJobCollector, jobPage } from './jobs.js';
 import { createLogCollector } from './logs.js';
 import { archiveInsights, hostInsights } from './diagnostics.js';
+import { loadGithubConfig, createGithubMonitor } from './github.js';
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/diagnostics.js': ['diagnostics.js', 'text/javascript; charset=utf-8'],
+  '/github.js': ['github.js', 'text/javascript; charset=utf-8'],
   '/logs.js': ['logs.js', 'text/javascript; charset=utf-8'],
   '/jobs.js': ['jobs.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
@@ -29,7 +31,7 @@ export function cachedSnapshot(getSnapshot = snapshot) {
   }
   return getStatus;
 }
-export function createServer(getSnapshot = snapshot, jobs = null, logs = null) {
+export function createServer(getSnapshot = snapshot, jobs = null, logs = null, github = null) {
   const getStatus = cachedSnapshot(getSnapshot);
   return http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -58,6 +60,15 @@ export function createServer(getSnapshot = snapshot, jobs = null, logs = null) {
         }
         const value = jobs.history(page);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
+      } else if (github && route === '/api/github/jobs') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(github.report()));
+      } else if (github && route === '/api/github/diagnose') {
+        if (req.headers['sec-fetch-site'] === 'cross-site') { res.writeHead(403).end(); return; }
+        const key = new URL(req.url, 'http://127.0.0.1').searchParams.get('job') || '';
+        if (key.length > 200) { res.writeHead(400).end(); return; }
+        const result = await github.analyze(key);
+        res.writeHead(result.status === 'not-found' ? 404 : 200, { 'Content-Type': 'application/json; charset=utf-8' })
+          .end(JSON.stringify(result));
       } else if (logs && route === '/api/diagnostics') {
         const value = archiveInsights(logs);
         const status = await getStatus();
@@ -116,12 +127,17 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const getStatus = cachedSnapshot();
   const jobs = createJobCollector({ getSnapshot: getStatus, onError: message => console.warn(message) });
   const logs = createLogCollector({ getSnapshot: getStatus, onError: message => console.warn(message) });
-  const server = createServer(getStatus, jobs, logs);
-  server.on('close', () => { void Promise.all([jobs.stop(), logs.stop()]); });
+  let config, initialStatus;
+  try { config = await loadGithubConfig(); }
+  catch { initialStatus = 'configuration-error'; console.warn('Optional GitHub monitoring configuration invalid; local monitoring remains available.'); }
+  const github = createGithubMonitor({ config, initialStatus });
+  const server = createServer(getStatus, jobs, logs, github);
+  server.on('close', () => { void Promise.all([jobs.stop(), logs.stop(), github.stop()]); });
   server.on('error', error => { console.error('Dashboard could not start:', error.message); process.exitCode = 1; });
   server.listen(port, '127.0.0.1', () => {
     jobs.start();
     logs.start();
+    github.start();
     console.log('Runner Dashboard: http://127.0.0.1:' + port);
   });
 }

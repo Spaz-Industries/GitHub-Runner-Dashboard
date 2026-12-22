@@ -114,3 +114,34 @@ export function hostInsights(snapshot) {
   }
   return result;
 }
+
+// GitHub console output can contain arbitrary secrets and user-controlled text.
+// Process only explicit error annotations and known signatures; never return raw lines.
+export function workflowLogFindings(text, truncated = false) {
+  const grouped = new Map();
+  let errorAnnotations = 0;
+  const lines = text.split('\n');
+  if (truncated && !text.endsWith('\n')) lines.pop();
+  for (const line of lines) {
+    const message = line.replace(/\x1b\[[0-9;]*m/g, '');
+    const annotated = /##\[error\]|::error(?:\s[^:]*)?::/i.test(message);
+    if (annotated) errorAnnotations++;
+    // Explicit annotations or narrow rule signatures. A match is evidence of
+    // a string in console output, not a proven underlying cause.
+    const rule = rules.find(rule => rule.pattern.test(message));
+    if (!rule && !annotated) continue;
+    const selected = rule || generic;
+    const existing = grouped.get(selected.id);
+    if (existing) {
+      existing.count++;
+      if (annotated && rule) existing.confidence = 'observed';
+    } else {
+      const { pattern, ...description } = selected;
+      grouped.set(selected.id, { ...description, count: 1,
+        confidence: annotated && rule ? 'observed' : 'suspected',
+        evidence: rule ? 'Matching signature in workflow console output; verify it is not echoed command text.'
+          : 'An error annotation was present, but no specific failure signature matched.' });
+    }
+  }
+  return { findings: [...grouped.values()], errorAnnotations };
+}
