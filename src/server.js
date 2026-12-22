@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 const version = createRequire(import.meta.url)('../package.json').version;
 import { snapshot } from './status.js';
+import { createJobCollector } from './jobs.js';
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
-export function createServer(getSnapshot = snapshot) {
+export function cachedSnapshot(getSnapshot = snapshot) {
   let cached;
   let inFlight;
   async function getStatus() {
@@ -21,6 +22,10 @@ export function createServer(getSnapshot = snapshot) {
     }).finally(() => { inFlight = undefined; });
     return inFlight;
   }
+  return getStatus;
+}
+export function createServer(getSnapshot = snapshot, jobs = null) {
+  const getStatus = cachedSnapshot(getSnapshot);
   return http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -33,6 +38,17 @@ export function createServer(getSnapshot = snapshot) {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ version, commit: process.env.DASHBOARD_COMMIT || null }));
       } else if (route === '/api/status') {
         const value = await getStatus();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
+      } else if (route === '/api/jobs' && jobs) {
+        const query = new URL(req.url, 'http://127.0.0.1').searchParams;
+        const limit = Number(query.get('limit') ?? 100);
+        const offset = Number(query.get('offset') ?? 0);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
+            !Number.isSafeInteger(offset) || offset < 0) {
+          res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Invalid job page' }));
+          return;
+        }
+        const value = jobs.history({ limit, offset });
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
       } else if (Object.hasOwn(assets, route)) {
         const [filename, type] = assets[route];
@@ -50,7 +66,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error('DASHBOARD_PORT must be a valid TCP port.');
     process.exit(1);
   }
-  const server = createServer();
+  const getStatus = cachedSnapshot();
+  const jobs = createJobCollector({ getSnapshot: getStatus, onError: message => console.warn(message) });
+  const server = createServer(getStatus, jobs);
+  server.on('close', () => { void jobs.stop(); });
   server.on('error', error => { console.error('Dashboard could not start:', error.message); process.exitCode = 1; });
-  server.listen(port, '127.0.0.1', () => console.log('Runner Dashboard: http://127.0.0.1:' + port));
+  server.listen(port, '127.0.0.1', () => {
+    jobs.start();
+    console.log('Runner Dashboard: http://127.0.0.1:' + port);
+  });
 }

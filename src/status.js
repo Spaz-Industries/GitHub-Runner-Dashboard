@@ -20,8 +20,15 @@ export function parseSystemdService(text, name) {
 
 export function parsePs(text) {
   return text.split(/\r?\n/).flatMap(line => {
-    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)$/);
-    return match ? [{ pid: Number(match[1]), ppid: Number(match[2]), name: match[3] }] : [];
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)(?:\s+(.+))?$/);
+    if (!match) return [];
+    const process = { pid: Number(match[1]), ppid: Number(match[2]), name: match[3] };
+    // ps is run in the C locale and UTC. Missing/invalid start time is not an identity.
+    if (match[4]) {
+      const time = Date.parse(match[4] + ' UTC');
+      if (Number.isFinite(time)) process.startedAt = new Date(time).toISOString();
+    }
+    return [process];
   });
 }
 
@@ -86,7 +93,7 @@ async function linuxSnapshot() {
   const result = await Promise.allSettled([
     exec('systemctl', ['list-unit-files', '--type=service', '--no-legend', '--no-pager', '--plain', 'actions.runner.*.service'], options),
     exec('systemctl', ['list-units', '--type=service', '--all', '--no-legend', '--no-pager', '--plain', 'actions.runner.*.service'], options),
-    exec('ps', ['-eo', 'pid=,ppid=,comm='], options)
+    exec('ps', ['-eo', 'pid=,ppid=,comm=,lstart='], { ...options, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } })
   ]);
   const services = [];
   const names = new Set(result.slice(0, 2).flatMap(r => r.status === 'fulfilled' ? parseSystemdList(r.value.stdout) : []));
@@ -119,7 +126,7 @@ const powershell = [
   '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
   '$services = @(); $processes = @(); $warnings = @(); $processAvailable = $true',
   'try { $services = @(Get-CimInstance Win32_Service -Filter "Name LIKE \'actions.runner.%\'" | ForEach-Object { @{ name = $_.Name; state = $_.State; detail = $_.StartMode; pid = [int]$_.ProcessId } }) } catch { $warnings += "Windows service query failed." }',
-  'try { $processes = @(Get-CimInstance Win32_Process | ForEach-Object { @{ name = $_.Name; pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId } }) } catch { $warnings += "Windows process query failed."; $processAvailable = $false }',
+  'try { $processes = @(Get-CimInstance Win32_Process | ForEach-Object { @{ name = $_.Name; pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; startedAt = $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString("o") } else { $null }) } }) } catch { $warnings += "Windows process query failed."; $processAvailable = $false }',
   '@{ services = $services; processes = $processes; warnings = $warnings; processAvailable = $processAvailable } | ConvertTo-Json -Depth 4 -Compress'
 ].join('; ');
 
@@ -140,8 +147,21 @@ export async function snapshot(platform = process.platform) {
     : platform === 'linux' ? await linuxSnapshot()
     : { services: [], processes: [], processAvailable: false, warnings: ['Only Windows and Linux are supported.'] };
   const total = os.totalmem();
+  const runners = classifyRunners(local.services, local.processes, local.processAvailable);
   return { hostname: os.hostname(), platform: platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : platform,
     uptimeSeconds: os.uptime(), memory: { total, used: total - os.freemem() }, logicalCpus: os.cpus().length,
     observedAt: new Date().toISOString(), warnings: local.warnings,
-    runners: classifyRunners(local.services, local.processes, local.processAvailable) };
+    runners, jobObservation: observeWorkers(local.processes, runners, local.processAvailable) };
+}
+
+// Do not assign an ambiguous worker to either runner. Still retain its PID in
+// the observed process set so a temporarily unmapped worker is not marked exited.
+export function observeWorkers(processes, runners, available) {
+  return { available, workers: processes.filter(p => isRunnerProcess(p, 'worker')).map(p => {
+    const matches = runners.filter(r => r.workerPids.includes(p.pid));
+    const runner = matches.length === 1 ? matches[0] : null;
+    const time = p.startedAt ? Date.parse(p.startedAt) : NaN;
+    return { pid: p.pid, startedAt: Number.isFinite(time) ? new Date(time).toISOString() : null,
+      runnerId: runner?.id ?? null, runnerName: runner?.name ?? null };
+  }) };
 }
