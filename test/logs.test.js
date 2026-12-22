@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { diagnosticRoots } from '../src/status.js';
-import { sanitizeDiagnostic, logSettings, createLogStore, openLogStore, createLogCollector, diagnosticFiles } from '../src/logs.js';
+import { sanitizeDiagnostic, logSettings, createLogStore, openLogStore, createLogCollector, diagnosticFiles, canonicalDirectory } from '../src/logs.js';
 import { createServer } from '../src/server.js';
 
 const line = message => '[2026-01-01 00:00:00Z INFO Runner] ' + message + '\n';
@@ -51,6 +51,9 @@ test('archive reads only matching regular diagnostic logs and persists increment
   assert.equal(scan.files.length, 0); // hard links refused
   await rm(path.join(directory, 'Worker_20260102-000000-utc.log'));
   if (process.platform !== 'win32') await symlink(path.join(directory, '.credentials'), path.join(directory, 'Runner_20260102-000000-utc.log'));
+  const available = await diagnosticFiles(roots, 0);
+  assert.equal(available.partial, false, 'ordinary diagnostic directory must be discovered');
+  assert.equal(available.files.length, 1, 'exactly the unlinked diagnostic file must be discovered');
   let collector = createLogCollector({ getSnapshot: async () => ({ diagnosticRoots: roots }),
     settings, openStore: () => openLogStore(settings, archive) });
   try {
@@ -131,4 +134,35 @@ test('opt-in detail records are not exposed after reopening in default mode', as
     assert.equal(store.list().total, 0);
     assert.equal(store.read(id), null);
   } finally { store?.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('Windows short directory names may resolve to the same object but junctions and different objects are refused', async () => {
+  const short = 'C:\\Users\\RUNNER~1\\Temp\\_diag';
+  const long = 'C:\\Users\\runneradmin\\Temp\\_diag';
+  const ordinary = { isDirectory: () => true, isSymbolicLink: () => false, dev: 1, ino: 9, birthtimeMs: 10 };
+  const io = {
+    lstat: async p => ordinary,
+    realpath: async () => long
+  };
+  const options = { io, paths: path.win32, platform: 'win32' };
+  assert.equal(await canonicalDirectory(short, options), long);
+  io.lstat = async p => p === 'C:\\Users\\RUNNER~1'
+    ? { ...ordinary, isSymbolicLink: () => true } : ordinary;
+  assert.equal(await canonicalDirectory(short, options), null);
+  io.lstat = async p => p === long ? { ...ordinary, ino: 10 } : ordinary;
+  assert.equal(await canonicalDirectory(short, options), null);
+});
+
+test('diagnostic discovery refuses a linked ancestor even if the leaf directory is ordinary', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'diagnostic-junction-'));
+  try {
+    const real = path.join(root, 'real');
+    await mkdir(path.join(real, '_diag'), { recursive: true });
+    await writeFile(path.join(real, '_diag', 'Worker_20260101-000000-utc.log'), line('Worker started'));
+    const alias = path.join(root, 'alias');
+    await symlink(real, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const scan = await diagnosticFiles([{ root: alias, runnerId: 'r', runnerName: 'R' }], 0);
+    assert.equal(scan.files.length, 0);
+    assert.equal(scan.partial, true);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

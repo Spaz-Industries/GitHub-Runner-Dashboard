@@ -147,17 +147,48 @@ export function openLogStore(settings, directory = jobDataDir()) {
 }
 
 function samePath(a, b) { return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b; }
-async function plainDirectory(directory) {
-  const stat = await lstat(directory);
-  return stat.isDirectory() && !stat.isSymbolicLink() && samePath(await realpath(directory), directory);
+
+// Windows realpath may expand DOS 8.3 components (including the runner's TEMP
+// directory). Verify each component is a real directory before accepting the
+// canonical spelling; never treat a symlink or junction as a harmless alias.
+async function directoryChain(directory, io, paths) {
+  let current = directory;
+  let leaf;
+  while (true) {
+    const stat = await io.lstat(current);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+    leaf ??= stat;
+    const parent = paths.dirname(current);
+    if (parent === current) return leaf;
+    current = parent;
+  }
+}
+
+export async function canonicalDirectory(directory, {
+  io = { lstat, realpath }, paths = path, platform = process.platform
+} = {}) {
+  if (!paths.isAbsolute(directory)) return null;
+  const original = paths.normalize(directory);
+  const initial = await directoryChain(original, io, paths);
+  if (!initial) return null;
+  const canonical = await io.realpath(original);
+  const equal = platform === 'win32' ? canonical.toLowerCase() === original.toLowerCase() : canonical === original;
+  if (equal) return canonical;
+  // Only Windows short-name aliases are expected here. Check both chains and
+  // require the same filesystem object; do not allow a reparse-point redirect.
+  if (platform !== 'win32' || !paths.isAbsolute(canonical)) return null;
+  const resolved = await directoryChain(canonical, io, paths);
+  if (!resolved || initial.dev !== resolved.dev || initial.ino !== resolved.ino ||
+      initial.birthtimeMs !== resolved.birthtimeMs) return null;
+  return canonical;
 }
 export async function diagnosticFiles(roots, cutoff, details = false) {
   const files = [];
   let partial = false, scanned = 0;
   for (const root of roots.slice(0, MAX_ROOTS)) {
     try {
-      const directory = path.join(root.root, '_diag');
-      if (!(await plainDirectory(directory))) { partial = true; continue; }
+      const directory = await canonicalDirectory(path.join(root.root, '_diag'));
+      if (!directory) { partial = true; continue; }
       const dir = await opendir(directory);
       for await (const entry of dir) {
         if (++scanned > MAX_FILES) { partial = true; break; }
@@ -178,7 +209,8 @@ export async function diagnosticFiles(roots, cutoff, details = false) {
   return { files, partial };
 }
 export async function readDiagnostic(source, cursor, details) {
-  if (!(await plainDirectory(path.dirname(source.path)))) throw Error('Unsafe diagnostics directory');
+  const directory = await canonicalDirectory(path.dirname(source.path));
+  if (!directory || !samePath(directory, path.dirname(source.path))) throw Error('Unsafe diagnostics directory');
   const before = await lstat(source.path);
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 ||
       !samePath(await realpath(source.path), source.path)) throw Error('Unsafe diagnostic file');
