@@ -4,11 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 const version = createRequire(import.meta.url)('../package.json').version;
 import { snapshot } from './status.js';
-import { createJobCollector } from './jobs.js';
+import { createJobCollector, jobPage } from './jobs.js';
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/jobs.js': ['jobs.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
 export function cachedSnapshot(getSnapshot = snapshot) {
@@ -41,14 +42,17 @@ export function createServer(getSnapshot = snapshot, jobs = null) {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
       } else if (route === '/api/jobs' && jobs) {
         const query = new URL(req.url, 'http://127.0.0.1').searchParams;
-        const limit = Number(query.get('limit') ?? 100);
-        const offset = Number(query.get('offset') ?? 0);
-        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
-            !Number.isSafeInteger(offset) || offset < 0) {
-          res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Invalid job page' }));
+        let page;
+        try {
+          page = jobPage({
+            limit: Number(query.get('limit') ?? 100), offset: Number(query.get('offset') ?? 0),
+            q: query.get('q') ?? '', state: query.get('state') ?? 'all'
+          });
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Invalid job page or filter' }));
           return;
         }
-        const value = jobs.history({ limit, offset });
+        const value = jobs.history(page);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
       } else if (Object.hasOwn(assets, route)) {
         const [filename, type] = assets[route];

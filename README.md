@@ -208,7 +208,7 @@ pretending the runner is offline. It is intended for Windows service installatio
 and Linux distributions using systemd. On other Linux init systems, only live
 listener processes may be detected.
 
-## Local job history (Phase 1)
+## Local job history (Phases 1–2)
 
 The server takes a background observation every five seconds, even without a
 browser connected. Each attributed worker execution is stored in SQLite using
@@ -217,14 +217,24 @@ independently. Repeated observations and dashboard restarts do not duplicate
 the same worker. Missing or ambiguous attribution is not guessed; incomplete
 process discovery does not mark an execution as exited.
 
+The dashboard's **Job history** panel shows active and exited worker observations,
+collection health, the last complete observation, and paginated execution history.
+Search by runner name/identity, worker PID or local execution ID; select a state
+to filter across the entire stored archive. Open Details for a snapshot of the
+selected execution's timestamps and identity. The filters are applied server-side
+and do not require loading all records into the browser.
+
 The read-only endpoint **GET /api/jobs?limit=100&offset=0** returns recent
-execution records (maximum 200 per request) and collection health/timestamps.
+execution records (maximum 200 per request), collection health/timestamps, total
+matching records and the total last-observed-running count. Optional `q` (literal
+substring, maximum 200 characters) and `state` (`all`, `observed_running`,
+`worker_exited`) parameters filter results.
 The records include runner identity, worker PID, process creation time, first
 and last observation, and the time at which the worker was first observed gone.
 `observed_running` means last observed running; `worker_exited` means the worker
 was absent in a later successful process observation. Neither state is a
-GitHub-confirmed job result. The history UI, workflow labels, step details,
-and log archives are later phases. Jobs that start and finish between polls
+GitHub-confirmed job result. Workflow names, branch, step details,
+authoritative conclusions and log archives are later phases. Jobs that start and finish between polls
 or before installation are not reconstructed from process observations.
 If the collector is unavailable, the API identifies stale/partial data.
 
@@ -257,7 +267,7 @@ npm test
 Uses the built-in Node test runner. Tests cover multiple independent runner
 services, Windows/Linux process fixtures, stopped/failed/unknown states, unmanaged
 listeners, service parsing, the read-only HTTP API, and refresh coalescing, worker identity, SQLite persistence, background collection,
-partial observations, and job API pagination.
+partial observations, job API filtering/pagination and history UI behavior.
 
 The Linux process/service-query fallback and server startup were exercised in
 a Linux container. Actual Windows CIM and live systemd-host integration still
@@ -342,8 +352,8 @@ version tag:
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v1.1.1 -m "GitHub Runner Dashboard v1.1.1"
-git push origin v1.1.1
+git tag -a v1.2.0 -m "GitHub Runner Dashboard v1.2.0"
+git push origin v1.2.0
 ```
 
 The deployment jobs run on the target VMs themselves with no SSH or additional
