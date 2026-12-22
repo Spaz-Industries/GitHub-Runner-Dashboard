@@ -89,6 +89,9 @@
     $('logs-rows').replaceChildren();
     void refresh(true);
   }
+  document.addEventListener('diagnostic-source', event => {
+    if (/^[a-f0-9]{64}$/.test(event.detail?.id)) select(event.detail);
+  });
   document.addEventListener('runner-diagnostics', event => {
     filterRunner(event.detail);
     $('diagnostic-panel').scrollIntoView({ block: 'start' });

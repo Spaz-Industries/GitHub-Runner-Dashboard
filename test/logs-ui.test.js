@@ -46,4 +46,8 @@ test('diagnostics UI filters by runner, searches events and offers archived down
   assert.match(requests.at(-1), /q=warning/);
   get('log-close').fire('click');
   assert.equal(get('log-detail').open, false);
+  events['diagnostic-source']({ detail: { id, runnerName: 'Runner A', filename: 'Worker_20260101-000000-utc.log' } });
+  await settle();
+  assert.equal(get('log-detail').open, true);
+  assert.match(requests.at(-1), new RegExp('/api/logs/' + id));
 });

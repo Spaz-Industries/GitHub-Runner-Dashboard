@@ -4,6 +4,7 @@ import { lstat, realpath, opendir, open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { jobDataDir } from './jobs.js';
+import { diagnosticMarker } from './diagnostics.js';
 
 const LOG_NAME = /^(?:Runner|Worker)_\d{8}-\d{6}-utc\.log$/i;
 const ID = /^[a-f0-9]{64}$/;
@@ -36,6 +37,8 @@ export function sanitizeDiagnostic(line, details = false) {
   // Do not persist the supplied component name: it may itself contain arbitrary data.
   const sensitive = /token|password|passwd|secret|credential|authorization|cookie|private.?key|bearer|gh[pousr]_|github_pat_|-----BEGIN|[?&](?:sig|key|code)=/i;
   if (sensitive.test(message)) return prefix + '[sensitive diagnostic omitted]';
+  const marker = diagnosticMarker(message, severity);
+  if (marker) return prefix + marker;
   const categories = [
     [/job.*(?:request|receiv|dispatch)/i, 'Job request observed'],
     [/job.*(?:complet|finish|result)/i, 'Job completion diagnostic'],

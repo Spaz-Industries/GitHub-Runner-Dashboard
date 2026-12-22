@@ -6,10 +6,12 @@ const version = createRequire(import.meta.url)('../package.json').version;
 import { snapshot } from './status.js';
 import { createJobCollector, jobPage } from './jobs.js';
 import { createLogCollector } from './logs.js';
+import { archiveInsights, hostInsights } from './diagnostics.js';
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/diagnostics.js': ['diagnostics.js', 'text/javascript; charset=utf-8'],
   '/logs.js': ['logs.js', 'text/javascript; charset=utf-8'],
   '/jobs.js': ['jobs.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
@@ -56,6 +58,11 @@ export function createServer(getSnapshot = snapshot, jobs = null, logs = null) {
         }
         const value = jobs.history(page);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
+      } else if (logs && route === '/api/diagnostics') {
+        const value = archiveInsights(logs);
+        const status = await getStatus();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+          .end(JSON.stringify({ ...value, host: hostInsights(status), observedAt: status.observedAt ?? null }));
       } else if (logs && route === '/api/logs') {
         const query = new URL(req.url, 'http://127.0.0.1').searchParams;
         let page;

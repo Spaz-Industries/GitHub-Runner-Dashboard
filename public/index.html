@@ -21,6 +21,12 @@
 <div class="scroll"><table><thead><tr><th>Runner / service</th><th>Local status</th><th>Service state</th><th>Listener PID</th><th>Worker PID</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div id="empty" class="empty" hidden><h3>No runner detected</h3><p>Start or install a GitHub Actions runner service on this VM to see its status here.</p></div>
 </section>
+<section class="panel insights-panel" aria-labelledby="insights-title">
+<div class="panel-head"><div><h2 id="insights-title">Diagnostic findings</h2><p class="muted">Local evidence and suggested next steps · not GitHub-confirmed job outcomes</p></div><button id="insights-refresh" type="button">Analyze</button></div>
+<div class="jobs-controls"><p id="insights-coverage" class="muted" role="status">Waiting for analysis…</p></div>
+<div id="insights-results" class="insights-grid"></div>
+<p id="insights-empty" class="empty" hidden></p>
+</section>
 <section class="panel jobs-panel" aria-labelledby="jobs-title">
 <div class="panel-head"><div><h2 id="jobs-title">Job history</h2><p class="muted">Local worker executions, not GitHub-confirmed results</p></div><span id="jobs-active" class="badge unknown">Waiting for observations</span></div>
 <div class="jobs-controls">
@@ -63,4 +69,5 @@
 <script src="/app.js" defer></script>
 <script src="/jobs.js" defer></script>
 <script src="/logs.js" defer></script>
+<script src="/diagnostics.js" defer></script>
 </body></html>
