@@ -22,6 +22,16 @@ export function openJobStore(directory = jobDataDir()) {
   return createJobStore(new DatabaseSync(path.join(directory, 'jobs.sqlite')));
 }
 
+export function jobPage({ limit = 100, offset = 0, q = '', state = 'all' } = {}) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
+      !Number.isSafeInteger(offset) || offset < 0 ||
+      typeof q !== 'string' || q.length > 200 ||
+      !['all', 'observed_running', 'worker_exited'].includes(state)) {
+    throw new RangeError('Invalid job page or filter');
+  }
+  return { limit, offset, q: q.trim(), state };
+}
+
 export function createJobStore(db) {
   try {
     db.exec('PRAGMA busy_timeout = 2500;');
@@ -49,12 +59,31 @@ export function createJobStore(db) {
       WHERE pid = ? AND process_started_at = ?`);
   const active = db.prepare('SELECT pid, process_started_at FROM executions WHERE exit_observed_at IS NULL');
   const finish = db.prepare('UPDATE executions SET exit_observed_at = ? WHERE pid = ? AND process_started_at = ?');
+  // Bound parameters and literal substring matching: no wildcard or SQL interpolation.
+  const where = `WHERE (? = 'all'
+    OR (? = 'observed_running' AND exit_observed_at IS NULL)
+    OR (? = 'worker_exited' AND exit_observed_at IS NOT NULL))
+    AND (? = '' OR instr(lower(runner_name), lower(?)) > 0
+      OR instr(lower(runner_id), lower(?)) > 0
+      OR instr(CAST(pid AS TEXT), ?) > 0 OR instr(CAST(id AS TEXT), ?) > 0)`;
+  const params = ({ state, q }) => [state, state, state, q, q, q, q, q];
+  const count = db.prepare(`SELECT COUNT(*) AS total FROM executions ${where}`);
+  const activeCount = db.prepare('SELECT COUNT(*) AS total FROM executions WHERE exit_observed_at IS NULL');
   const list = db.prepare(`SELECT id, pid, process_started_at AS processStartedAt,
       runner_id AS runnerId, runner_name AS runnerName,
       first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt,
       exit_observed_at AS exitObservedAt,
       CASE WHEN exit_observed_at IS NULL THEN 'observed_running' ELSE 'worker_exited' END AS state
-      FROM executions ORDER BY first_seen_at DESC, id DESC LIMIT ? OFFSET ?`);
+      FROM executions ${where} ORDER BY first_seen_at DESC, id DESC LIMIT ? OFFSET ?`);
+  function readPage(options) {
+    const page = jobPage(options);
+    const values = params(page);
+    return {
+      jobs: list.all(...values, page.limit, page.offset).map(row => ({ ...row })),
+      total: count.get(...values).total,
+      activeTotal: activeCount.get().total
+    };
+  }
   return {
     record(observation, at) {
       // Failed process discovery is not evidence of an exit.
@@ -78,11 +107,8 @@ export function createJobStore(db) {
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       return true;
     },
-    list({ limit = 100, offset = 0 } = {}) {
-      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
-          !Number.isSafeInteger(offset) || offset < 0) throw new RangeError('Invalid job page');
-      return list.all(limit, offset).map(row => ({ ...row }));
-    },
+    list(options) { return readPage(options).jobs; },
+    page: readPage,
     close() { db.close(); }
   };
 }
@@ -121,8 +147,8 @@ export function createJobCollector({ getSnapshot, openStore = openJobStore, inte
       timer.unref();
     },
     history(page) {
-      if (!store) return { collection: { ...state }, jobs: [] };
-      return { collection: { ...state }, jobs: store.list(page) };
+      const result = store ? store.page(page) : { jobs: [], total: 0, activeTotal: 0 };
+      return { collection: { ...state }, ...result };
     },
     async stop() {
       stopped = true;

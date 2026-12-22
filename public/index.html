@@ -21,7 +21,30 @@
 <div class="scroll"><table><thead><tr><th>Runner / service</th><th>Local status</th><th>Service state</th><th>Listener PID</th><th>Worker PID</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div id="empty" class="empty" hidden><h3>No runner detected</h3><p>Start or install a GitHub Actions runner service on this VM to see its status here.</p></div>
 </section>
+<section class="panel jobs-panel" aria-labelledby="jobs-title">
+<div class="panel-head"><div><h2 id="jobs-title">Job history</h2><p class="muted">Local worker executions, not GitHub-confirmed results</p></div><span id="jobs-active" class="badge unknown">Waiting for observations</span></div>
+<div class="jobs-controls">
+<form id="jobs-filter">
+<label for="jobs-search">Search runner, worker PID or execution ID</label>
+<div class="jobs-filter-row"><input id="jobs-search" type="search" maxlength="200" placeholder="Runner name or ID"><button type="submit">Search</button></div>
+<label for="jobs-state">State</label>
+<select id="jobs-state"><option value="all">All executions</option><option value="observed_running">Last observed running</option><option value="worker_exited">Worker exited</option></select>
+</form>
+<p id="jobs-collection" class="muted" role="status">Waiting for collection status…</p>
+</div>
+<div class="scroll"><table class="jobs-table"><thead><tr><th>Runner / execution</th><th>Observed state</th><th>Worker PID</th><th>First seen</th><th>Last seen</th><th>Exit observed</th><th>Details</th></tr></thead><tbody id="jobs-rows"></tbody></table></div>
+<div id="jobs-empty" class="empty muted" hidden>No matching executions.</div>
+<div class="jobs-pagination"><span id="jobs-count" class="muted" role="status">Loading…</span><div><button id="jobs-prev" type="button" disabled>Previous</button><button id="jobs-next" type="button" disabled>Next</button></div></div>
+</section>
+<dialog id="job-detail" aria-labelledby="job-detail-title">
+<div class="panel-head"><h2 id="job-detail-title">Execution details</h2><button type="button" id="job-detail-close">Close</button></div>
+<div class="jobs-detail-body">
+<p id="job-detail-observation" class="muted"></p><dl id="job-detail-fields"></dl>
+<p class="muted">Workflow name, steps, logs and final GitHub outcome are not available from local worker observations alone.</p>
+</div>
+</dialog>
 <p class="disclaimer">Local process and service status only. A listening process is not proof that GitHub considers the runner online. An active worker indicates local job activity, not the GitHub API's busy flag.</p>
 </main>
 <script src="/app.js" defer></script>
+<script src="/jobs.js" defer></script>
 </body></html>
