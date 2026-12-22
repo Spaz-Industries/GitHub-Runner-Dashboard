@@ -72,6 +72,9 @@ jobs:
     defaults:
       run:
         shell: ${{ matrix.shell }}
+    env:
+      # Process-scoped Windows PowerShell policy; does not change the VM policy.
+      PSExecutionPolicyPreference: RemoteSigned
     steps:
       - name: Select Git object format (Linux)
         if: runner.os == 'Linux'
@@ -119,6 +122,9 @@ jobs:
     defaults:
       run:
         shell: ${{ matrix.shell }}
+    env:
+      # Process-scoped Windows PowerShell policy; does not change the VM policy.
+      PSExecutionPolicyPreference: RemoteSigned
     steps:
       - name: Select Git object format (Linux)
         if: runner.os == 'Linux'
