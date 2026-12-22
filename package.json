@@ -1,0 +1,10 @@
+{
+  "name": "github-runner-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Credential-free local GitHub Actions runner status dashboard",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node src/server.js", "test": "node --test", "smoke": "node scripts/live-smoke.js" },
+  "license": "MIT"
+}

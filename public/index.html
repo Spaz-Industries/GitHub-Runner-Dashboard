@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Runner Dashboard</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><div class="brand"><div class="mark" aria-hidden="true">›_</div><div><h1>Runner Dashboard</h1><p>GitHub Actions · Local machine</p></div></div><div class="top-actions"><span id="connection" class="connection" role="status">Connecting</span><button id="refresh" type="button">Refresh</button></div></header>
+<main>
+<section class="host" aria-labelledby="host-name">
+<div><p class="muted label">RUNNER HOST</p><h2 id="host-name">Detecting host…</h2><p id="host-detail" class="muted">Loading system information</p></div>
+<div class="host-meta"><div><p class="label muted">UPTIME</p><strong id="uptime">—</strong></div><div><p class="label muted">MEMORY</p><strong id="memory">—</strong><progress id="memory-bar" max="100" value="0" aria-label="Used memory"></progress></div></div>
+</section>
+<section class="metrics" aria-label="Runner totals">
+<div class="metric"><p>Detected runners</p><strong id="total">—</strong><span>Local services & listeners</span></div>
+<div class="metric"><p><span class="dot green"></span>Listening</p><strong id="listening">—</strong><span>Listener, no worker</span></div>
+<div class="metric"><p><span class="dot blue"></span>Active worker</p><strong id="busy">—</strong><span>Job process detected</span></div>
+<div class="metric"><p><span class="dot amber"></span>Other states</p><strong id="other">—</strong><span>Stopped, starting or unknown</span></div>
+</section>
+<section class="panel" aria-labelledby="runners-title">
+<div class="panel-head"><div><h2 id="runners-title">Local runners</h2><p id="timing" class="muted">Waiting for first update</p></div><label class="auto"><input id="auto" type="checkbox" checked> Auto-refresh (5s)</label></div>
+<div id="warnings" role="status" hidden></div>
+<div class="scroll"><table><thead><tr><th>Runner / service</th><th>Local status</th><th>Service state</th><th>Listener PID</th><th>Worker PID</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div id="empty" class="empty" hidden><h3>No runner detected</h3><p>Start or install a GitHub Actions runner service on this VM to see its status here.</p></div>
+</section>
+<p class="disclaimer">Local process and service status only. A listening process is not proof that GitHub considers the runner online. An active worker indicates local job activity, not the GitHub API's busy flag.</p>
+</main>
+<script src="/app.js" defer></script>
+</body></html>
