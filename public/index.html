@@ -40,11 +40,27 @@
 <div class="panel-head"><h2 id="job-detail-title">Execution details</h2><button type="button" id="job-detail-close">Close</button></div>
 <div class="jobs-detail-body">
 <p id="job-detail-observation" class="muted"></p><dl id="job-detail-fields"></dl>
-<p class="muted">Workflow name, steps, logs and final GitHub outcome are not available from local worker observations alone.</p>
+<p class="muted">Workflow name, steps and final GitHub outcome are not available from local worker observations alone.</p><button id="job-runner-logs" type="button">View runner diagnostics</button><p class="muted">Runner-scoped diagnostics are not proven to belong to this execution.</p>
 </div>
+</dialog>
+<section class="panel logs-panel" id="diagnostic-panel" aria-labelledby="logs-title">
+<div class="panel-head"><div><h2 id="logs-title">Runner diagnostics</h2><p class="muted">Local runner and worker diagnostic events, not workflow console output</p></div><button id="logs-refresh" type="button">Refresh logs</button></div>
+<div class="jobs-controls"><p id="logs-health" class="muted" role="status">Waiting for archive…</p><p id="logs-filter-label" class="muted">All runners</p><button id="logs-clear-runner" type="button" hidden>Show all runners</button></div>
+<div class="scroll"><table><thead><tr><th>Runner</th><th>Diagnostic file</th><th>Last source change</th><th>Archived size</th><th>Open</th></tr></thead><tbody id="logs-rows"></tbody></table></div>
+<p id="logs-empty" class="empty" hidden>No archived diagnostics yet.</p>
+<div class="jobs-pagination"><span id="logs-count" class="muted"></span><div><button id="logs-prev" type="button" disabled>Previous</button><button id="logs-next" type="button" disabled>Next</button></div></div>
+</section>
+<dialog id="log-detail" aria-labelledby="log-title">
+<div class="panel-head"><h2 id="log-title">Archived diagnostics</h2><button id="log-close" type="button">Close</button></div>
+<div class="jobs-detail-body"><p id="log-info" class="muted"></p>
+<form id="log-search-form" class="jobs-filter-row"><input id="log-search" type="search" maxlength="200" aria-label="Search archived diagnostic events" placeholder="Search events"><button type="submit">Search</button></form>
+<pre id="log-output" tabindex="0" aria-label="Archived diagnostic events"></pre>
+<div class="jobs-pagination"><span id="log-count" class="muted" role="status"></span><div><button id="log-prev" type="button" disabled>Previous</button><button id="log-next" type="button" disabled>Next</button></div></div>
+<a id="log-download" class="download-link" download>Download complete archived diagnostic file</a></div>
 </dialog>
 <p class="disclaimer">Local process and service status only. A listening process is not proof that GitHub considers the runner online. An active worker indicates local job activity, not the GitHub API's busy flag.</p>
 </main>
 <script src="/app.js" defer></script>
 <script src="/jobs.js" defer></script>
+<script src="/logs.js" defer></script>
 </body></html>

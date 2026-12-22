@@ -258,6 +258,62 @@ installation must be upgraded. Existing supervisors already pass the
 release commit and launch from a versioned directory, so the new collector
 can locate its persistent data directory without reinstalling the supervisor.
 
+## Local runner diagnostics (Phase 3)
+
+The **Runner diagnostics** panel automatically archives supported local runner
+and worker diagnostic events. Open a file to search event text, page through
+results and download its archived contents. Job details link to the same runner's
+diagnostics; the link does **not** assert that a diagnostic file belongs to the
+selected execution. Local diagnostic files are not workflow console logs and
+do not establish an authoritative GitHub job conclusion.
+
+The collector independently polls every five seconds using installation paths of
+unambiguously attributed local Runner.Listener processes (Linux executable link
+or Windows CIM executable path). It only reads regular, single-link
+`_diag/Runner_YYYYMMDD-HHMMSS-utc.log` and
+`_diag/Worker_YYYYMMDD-HHMMSS-utc.log` files. It refuses symlink/junction
+paths whose real path differs, skips credential/configuration files, and does
+not accept arbitrary HTTP paths. Stopped or inaccessible runner installations,
+ambiguous attribution, unrecognized formats, and files that disappeared before
+collection can be missing. Collection health identifies incomplete discovery.
+
+Default archival mode retains recognized timestamps, severity and normalized
+event categories only; arbitrary message text and continuation lines are not
+retained. Credential-like messages are replaced by omission markers. A trusted
+local administrator may opt in to **redacted details** by setting
+`DASHBOARD_DIAGNOSTIC_DETAILS=1` in the dashboard process environment before
+restart. Recognizable credential-like messages, URLs, quoted values and long
+token-like strings are omitted, but no redaction system can guarantee removal
+of all unknown secrets. Keep this mode local and private. Toggling back to
+default hides detailed archives rather than exposing them in summary mode.
+Files and search results are rendered as text, not HTML.
+
+The separate `diagnostics.sqlite` archive lives under the same stable private
+data directory as `jobs.sqlite`. No migration or supervisor reinstall is
+required for default mode. Collection is incremental, with durable source
+cursors. It reads at most sixteen 64 KiB chunks per poll and archives at most
+2 MiB of sanitized text per source file; a capped or truncated source is
+marked limited. Long lines without a newline may be skipped. The archive
+retains up to 4,096 recent source records, evicting older records when newer
+ones arrive. Expired records are removed and quota victims retired rather than
+continually imported again. Restarting does not
+reconstruct unavailable files or unobserved output.
+
+- `DASHBOARD_LOG_RETENTION_DAYS`: 365 by default (1–3650).
+- `DASHBOARD_LOG_MAX_BYTES`: 5,000,000,000 by default (1 MiB–5 GB).
+  SQLite page-count limits constrain new database growth; a 75% text budget
+  reserves space for overhead. SQLite may retain freed pages for reuse, and
+  its temporary rollback journal requires additional disk headroom. Reducing
+  the limit does not shrink an existing database automatically.
+- Local read-only endpoints: `GET /api/logs` (optional runner, limit and offset),
+  `GET /api/logs/<opaque-id>` (optional q, limit and offset), and
+  `GET /api/logs/<opaque-id>/download`. No source filesystem path is returned.
+
+Complete workflow console output, reliable per-job log association and
+GitHub-confirmed conclusions remain Phase 4. Verify that the collector has
+read access under each existing unprivileged supervisor account; do not grant
+administrator/root privileges to the dashboard or widen ACLs indiscriminately.
+
 ## Tests
 
 ```shell
@@ -279,6 +335,7 @@ require verification on the runner VMs.
 src/status.js      OS-specific service discovery and pure runner classification
 src/server.js      Local HTTP server and cached read-only status/job endpoints
 src/jobs.js        Background worker execution collector and SQLite storage
+src/logs.js        Bounded local diagnostics collection, sanitization and archive
 public/            HTML, CSS, JavaScript dashboard (no external resources)
 test/              Automated Node.js tests
 ```
@@ -352,8 +409,8 @@ version tag:
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v1.2.0 -m "GitHub Runner Dashboard v1.2.0"
-git push origin v1.2.0
+git tag -a v1.3.0 -m "GitHub Runner Dashboard v1.3.0"
+git push origin v1.3.0
 ```
 
 The deployment jobs run on the target VMs themselves with no SSH or additional

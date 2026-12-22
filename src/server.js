@@ -5,10 +5,12 @@ import { createRequire } from 'node:module';
 const version = createRequire(import.meta.url)('../package.json').version;
 import { snapshot } from './status.js';
 import { createJobCollector, jobPage } from './jobs.js';
+import { createLogCollector } from './logs.js';
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/logs.js': ['logs.js', 'text/javascript; charset=utf-8'],
   '/jobs.js': ['jobs.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
@@ -25,7 +27,7 @@ export function cachedSnapshot(getSnapshot = snapshot) {
   }
   return getStatus;
 }
-export function createServer(getSnapshot = snapshot, jobs = null) {
+export function createServer(getSnapshot = snapshot, jobs = null, logs = null) {
   const getStatus = cachedSnapshot(getSnapshot);
   return http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -54,6 +56,40 @@ export function createServer(getSnapshot = snapshot, jobs = null) {
         }
         const value = jobs.history(page);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
+      } else if (logs && route === '/api/logs') {
+        const query = new URL(req.url, 'http://127.0.0.1').searchParams;
+        let page;
+        try {
+          page = jobPage({ limit: Number(query.get('limit') ?? 50), offset: Number(query.get('offset') ?? 0),
+            q: query.get('runner') ?? '' });
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Invalid log page' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+          .end(JSON.stringify(logs.history({ runner: page.q, limit: page.limit, offset: page.offset })));
+      } else if (logs && /^\/api\/logs\/[a-f0-9]{64}(?:\/download)?$/.test(route)) {
+        const [, , , id, action] = route.split('/');
+        const log = logs.read(id);
+        if (!log) { res.writeHead(404).end('Archived diagnostic not found'); return; }
+        if (action === 'download') {
+          res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="diagnostic-' + id.slice(0, 12) + '.log"' })
+            .end(log.content + (log.truncated ? '\n[Archive reached its capture limit or source was truncated]\n' : ''));
+          return;
+        }
+        let page;
+        try {
+          const query = new URL(req.url, 'http://127.0.0.1').searchParams;
+          page = jobPage({ limit: Number(query.get('limit') ?? 100), offset: Number(query.get('offset') ?? 0),
+            q: query.get('q') ?? '' });
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Invalid log search' }));
+          return;
+        }
+        const lines = log.content.split('\n').filter(line => line && line.toLowerCase().includes(page.q.toLowerCase()));
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+          .end(JSON.stringify({ lines: lines.slice(page.offset, page.offset + page.limit), total: lines.length, truncated: log.truncated }));
       } else if (Object.hasOwn(assets, route)) {
         const [filename, type] = assets[route];
         const content = await readFile(new URL('../public/' + filename, import.meta.url));
@@ -72,11 +108,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   const getStatus = cachedSnapshot();
   const jobs = createJobCollector({ getSnapshot: getStatus, onError: message => console.warn(message) });
-  const server = createServer(getStatus, jobs);
-  server.on('close', () => { void jobs.stop(); });
+  const logs = createLogCollector({ getSnapshot: getStatus, onError: message => console.warn(message) });
+  const server = createServer(getStatus, jobs, logs);
+  server.on('close', () => { void Promise.all([jobs.stop(), logs.stop()]); });
   server.on('error', error => { console.error('Dashboard could not start:', error.message); process.exitCode = 1; });
   server.listen(port, '127.0.0.1', () => {
     jobs.start();
+    logs.start();
     console.log('Runner Dashboard: http://127.0.0.1:' + port);
   });
 }

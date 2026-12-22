@@ -31,6 +31,10 @@
     ];
     $('job-detail-fields').replaceChildren(...fields.flatMap(([name, value]) =>
       [node('dt', name), node('dd', value ?? 'Unknown')]));
+    $('job-runner-logs').onclick = () => {
+      $('job-detail').close();
+      document.dispatchEvent(new CustomEvent('runner-diagnostics', { detail: job.runnerId }));
+    };
     $('job-detail').showModal();
   }
   function row(job) {
