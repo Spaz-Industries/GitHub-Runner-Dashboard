@@ -47,9 +47,25 @@ function render(data) {
   text('connection', data.warnings.length ? '● Partial data' : '● Live');
   $('connection').className = 'connection ' + (data.warnings.length ? '' : 'live');
 }
+async function refreshBuildInfo() {
+  const stamp = $('build-stamp');
+  try {
+    const response = await fetch('/healthz', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error('Build information unavailable');
+    const { version, commit } = await response.json();
+    if (typeof version !== 'string' || !version) throw new Error('Missing application version');
+    const knownCommit = typeof commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit);
+    stamp.textContent = 'v' + version + ' · ' + (knownCommit ? commit.slice(0, 12) : 'Commit unavailable');
+    stamp.title = knownCommit ? 'Running commit: ' + commit : 'No deployment commit supplied';
+  } catch {
+    stamp.textContent = 'Build version unavailable';
+    stamp.title = '';
+  }
+}
 async function refresh() {
   if (pending) return;
   pending = true; $('refresh').disabled = true;
+  const buildInfo = refreshBuildInfo();
   try {
     const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error('Status unavailable');
@@ -58,7 +74,7 @@ async function refresh() {
     text('connection', '● Disconnected');
     $('connection').className = 'connection error';
     text('timing', 'Unable to refresh; previous values may be stale.');
-  } finally { pending = false; $('refresh').disabled = false; }
+  } finally { await buildInfo; pending = false; $('refresh').disabled = false; }
 }
 $('refresh').addEventListener('click', refresh);
 $('auto').addEventListener('change', () => { if ($('auto').checked) refresh(); });
