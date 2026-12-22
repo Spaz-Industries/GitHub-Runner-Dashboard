@@ -4,14 +4,142 @@ A small, read-only, cross-platform Node.js dashboard for the VM that hosts GitHu
 Actions runners. It has no third-party runtime dependencies, requires no GitHub
 token, stores no credentials, and makes no network calls to GitHub.
 
+## Bare OS setup (Windows or Ubuntu)
+
+The dashboard needs Git and a machine-wide Node.js installation (Node.js 20+;
+use a supported LTS major rather than an end-of-life version). npm ships with
+the official Node.js installers and Linux binaries; **do not install npm
+separately or run npm install for this project**. CI currently tests Node.js 22.
+The one-time automated deployment bootstrap also requires a registered local
+GitHub Actions runner service. If this is a new runner VM, set up the runner
+using [GitHub's self-hosted runner instructions](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
+before running the bootstrap.
+
+### Windows 11 / Windows Server
+
+1. Open **Windows PowerShell as Administrator**. Install Git and Node.js LTS
+   for all users with [WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/).
+   The Node.js MSI includes npm.
+
+   ```powershell
+   winget install --id Git.Git --exact --source winget --scope machine
+   winget install --id OpenJS.NodeJS.LTS --exact --source winget --scope machine
+   ```
+
+   If WinGet is not installed or cannot find a machine-wide installer,
+   download the Windows installers directly from
+   [Git for Windows](https://git-scm.com/download/win) and
+   [Node.js LTS](https://nodejs.org/en/download). Run the installers as
+   Administrator; keep npm and the option to add Node.js to PATH enabled.
+   Use the machine-wide Node.js installation, normally
+   `C:\Program Files\nodejs\node.exe`, not a per-user version manager:
+   the dashboard's NETWORK SERVICE account must be able to execute Node.
+
+2. Close and reopen PowerShell to pick up PATH changes. Verify:
+
+   ```powershell
+   git --version
+   node --version
+   npm.cmd --version
+   (Get-Command node.exe).Source
+   ```
+
+   If PowerShell blocks `npm.ps1`, use `npm.cmd` instead. There is no
+   need to change the machine execution policy. Verify that Node reports
+   a supported major version of at least 20 and is located outside the
+   current user's profile.
+
+### Ubuntu Linux (x64 or ARM64, systemd)
+
+Ubuntu's default package repositories may provide a Node.js major older than
+the dashboard requires. Install the latest patch of Node.js 22 LTS from the
+[official Node.js release distribution](https://nodejs.org/dist/latest-v22.x/)
+instead. This installs Node.js and its bundled npm machine-wide, including
+access for the non-root runner service account. The following commands are for
+a **fresh** installation. If Node is already installed at
+`/usr/local/bin/node`, keep a supported version or explicitly migrate it
+before creating the links below.
+
+1. Open a terminal and install system prerequisites:
+
+   ```bash
+   sudo apt update
+   sudo apt install -y git ca-certificates curl xz-utils
+   ```
+
+2. Download the appropriate official Linux archive, verify its SHA-256
+   checksum against the release manifest, and install it under
+   `/opt/nodejs`. Run the complete block in Bash:
+
+   ```bash
+   (
+     set -euo pipefail
+     case "$(uname -m)" in
+       x86_64) arch=x64 ;;
+       aarch64|arm64) arch=arm64 ;;
+       *) echo "Unsupported architecture"; exit 1 ;;
+     esac
+     work="$(mktemp -d)"
+     trap 'rm -rf -- "$work"' EXIT
+     cd "$work"
+     base=https://nodejs.org/dist/latest-v22.x
+     curl -fsSLO "$base/SHASUMS256.txt"
+     archive="$(awk -v arch="$arch" '$2 ~ ("^node-v22\\.[0-9]+\\.[0-9]+-linux-" arch "\\.tar\\.xz$") {print $2; exit}' SHASUMS256.txt)"
+     test -n "$archive"
+     curl -fsSLO "$base/$archive"
+     awk -v file="$archive" '$2 == file' SHASUMS256.txt | sha256sum -c -
+     sudo install -d -m 0755 /opt/nodejs
+     sudo tar -xJf "$archive" -C /opt/nodejs --no-same-owner
+     node_dir="/opt/nodejs/${archive%.tar.xz}"
+     for app in node npm npx; do
+       sudo ln -s "$node_dir/bin/$app" "/usr/local/bin/$app"
+     done
+   )
+   ```
+
+   The checksum detects download corruption. For stronger supply-chain
+   verification, follow [Node.js signed SHASUMS instructions](https://github.com/nodejs/node#verifying-binaries).
+   Links are deliberately not forced over an existing installation.
+
+3. Verify Git, Node.js, npm and the machine-wide executable:
+
+   ```bash
+   git --version
+   node --version
+   npm --version
+   command -v node
+   ```
+
+   Node should report v22.x and the default path for this installation is
+   `/usr/local/bin/node`. The runtime remains installed outside the
+   GitHub Actions checkout and is available after a VM reboot.
+
+### Clone and verify the dashboard
+
+On either VM, use a regular terminal (administrator privileges are not
+required for manual execution):
+
+```bash
+git clone https://github.com/Spaz-Industries/GitHub-Runner-Dashboard.git
+cd GitHub-Runner-Dashboard
+node --test
+node src/server.js
+```
+
+Open **http://127.0.0.1:8787** on the VM and press Ctrl+C in the terminal
+when finished. To set up persistent, tag-driven deployment, stop the
+manual instance first, then complete the [one-time bootstrap](#one-time-bootstrap-before-the-first-tag).
+
 ## Run
 
-Install Node.js 20 or later (a currently supported LTS release is recommended).
-Copy or clone this directory onto the runner VM. From the project directory:
+After completing the OS setup above, run from the cloned project directory:
 
 ```shell
 npm start
 ```
+
+On Windows PowerShell, `npm.cmd start` is an equivalent alternative if script
+execution is restricted. `node src/server.js` also works on both platforms.
 
 Open **http://127.0.0.1:8787** in a browser on that VM. No `npm install` is needed.
 Stop with Ctrl+C. No changes are made to the GitHub runner services.
@@ -121,8 +249,9 @@ to target each physical VM.
 
 ### One-time bootstrap (before the first tag)
 
-Install Node.js 20+ machine-wide on each VM (current LTS recommended). Clone the
-repository on both VMs:
+Complete the [bare OS setup](#bare-os-setup-windows-or-ubuntu) on each VM,
+including the machine-wide Node.js/npm installation. If you have not cloned
+the repository yet, clone it on both VMs:
 
 ```bash
 git clone https://github.com/Spaz-Industries/GitHub-Runner-Dashboard.git
