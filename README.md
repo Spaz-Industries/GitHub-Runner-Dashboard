@@ -342,8 +342,8 @@ version tag:
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v1.1.0 -m "GitHub Runner Dashboard v1.1.0"
-git push origin v1.1.0
+git tag -a v1.1.1 -m "GitHub Runner Dashboard v1.1.1"
+git push origin v1.1.1
 ```
 
 The deployment jobs run on the target VMs themselves with no SSH or additional
@@ -357,7 +357,11 @@ Old release directories are retained for recovery. A tag retry can recover a
 failed deployment on one VM; the two VMs update independently rather than as a
 distributed atomic transaction.
 
-The dashboard listens on **http://127.0.0.1:8787** on each VM. It remains running
+The dashboard listens on **http://127.0.0.1:8787** on each VM.
+The header displays the running package version and abbreviated deployed commit
+from the server’s uncached `/healthz` endpoint. Hover over the stamp to see the
+full commit. Auto-refresh or the Refresh button rechecks the version, and a
+missing deployment commit or unavailable endpoint is explicitly labelled. It remains running
 after Actions exits and restarts at VM boot. Supervisor changes require an
 administrator to refresh the bootstrap files/restart the OS-managed supervisor.
 Do not also start a manual instance on that port.
