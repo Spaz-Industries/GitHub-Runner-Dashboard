@@ -2,11 +2,12 @@
 
 A small, read-only, cross-platform Node.js dashboard for the VM that hosts GitHub
 Actions runners. It has no third-party runtime dependencies, requires no GitHub
-token, stores no credentials, and makes no network calls to GitHub.
+token, stores no credentials, and makes no network calls to GitHub. Local execution observations
+are stored in SQLite using Node.js built-in SQLite support.
 
 ## Bare OS setup (Windows or Ubuntu)
 
-The dashboard needs Git and a machine-wide Node.js installation (Node.js 20+;
+The dashboard needs Git and a machine-wide Node.js installation (Node.js 22.13+;
 use a supported LTS major rather than an end-of-life version). npm ships with
 the official Node.js installers and Linux binaries; **do not install npm
 separately or run npm install for this project**. CI currently tests Node.js 22.
@@ -46,7 +47,7 @@ before running the bootstrap.
 
    If PowerShell blocks `npm.ps1`, use `npm.cmd` instead. There is no
    need to change the machine execution policy. Verify that Node reports
-   a supported major version of at least 20 and is located outside the
+   a supported version of at least 22.13 and is located outside the
    current user's profile.
 
 ### Ubuntu Linux (x64 or ARM64, systemd)
@@ -198,13 +199,54 @@ This is **local process observation**, not GitHub's authoritative online/offline
 or busy status. For example, a listener can be running while disconnected from
 GitHub, and a worker may be completing cleanup. It does not display remote runner
 queues, workflow names, or repository/job details. No runner configuration files,
-job logs, command lines, or credentials are read.
+job logs, command lines, or credentials are read. The local job collector observes
+worker process creation times and runner attribution only.
 
 A standard user should normally be able to query systemd/processes or Windows
 CIM. If your host restricts access, the dashboard reports partial data instead of
 pretending the runner is offline. It is intended for Windows service installations
 and Linux distributions using systemd. On other Linux init systems, only live
 listener processes may be detected.
+
+## Local job history (Phase 1)
+
+The server takes a background observation every five seconds, even without a
+browser connected. Each attributed worker execution is stored in SQLite using
+its PID and OS process creation time. Multiple runners on one VM are tracked
+independently. Repeated observations and dashboard restarts do not duplicate
+the same worker. Missing or ambiguous attribution is not guessed; incomplete
+process discovery does not mark an execution as exited.
+
+The read-only endpoint **GET /api/jobs?limit=100&offset=0** returns recent
+execution records (maximum 200 per request) and collection health/timestamps.
+The records include runner identity, worker PID, process creation time, first
+and last observation, and the time at which the worker was first observed gone.
+`observed_running` means last observed running; `worker_exited` means the worker
+was absent in a later successful process observation. Neither state is a
+GitHub-confirmed job result. The history UI, workflow labels, step details,
+and log archives are later phases. Jobs that start and finish between polls
+or before installation are not reconstructed from process observations.
+If the collector is unavailable, the API identifies stale/partial data.
+
+Storage is private to the local service/user and outside release folders:
+
+- Managed Windows: `C:\ProgramData\GitHubRunnerDashboard\data\jobs.sqlite`
+- Managed Ubuntu: `/opt/github-runner-dashboard/data/jobs.sqlite`
+- Manual Windows: `%LOCALAPPDATA%\GitHubRunnerDashboard\jobs.sqlite`
+- Manual Ubuntu: `${XDG_STATE_HOME:-$HOME/.local/state}/GitHubRunnerDashboard/jobs.sqlite`
+
+Set `DASHBOARD_DATA_DIR` to an absolute, private writable directory before
+server startup to override the location. Do not place this archive in the
+source checkout or share one database across VMs. Metadata is retained
+indefinitely in Phase 1, so monitor disk use; later phases implement log
+retention and storage quotas. Keep the dashboard loopback-only as before.
+
+**Upgrading:** use Node.js 22.13 or later with built-in SQLite available,
+including the machine-wide executable used by the installed supervisor.
+Verify with `node -e "require('node:sqlite')"` before deploying. A Node.js 20
+installation must be upgraded. Existing supervisors already pass the
+release commit and launch from a versioned directory, so the new collector
+can locate its persistent data directory without reinstalling the supervisor.
 
 ## Tests
 
@@ -214,7 +256,8 @@ npm test
 
 Uses the built-in Node test runner. Tests cover multiple independent runner
 services, Windows/Linux process fixtures, stopped/failed/unknown states, unmanaged
-listeners, service parsing, the read-only HTTP API, and refresh coalescing.
+listeners, service parsing, the read-only HTTP API, and refresh coalescing, worker identity, SQLite persistence, background collection,
+partial observations, and job API pagination.
 
 The Linux process/service-query fallback and server startup were exercised in
 a Linux container. Actual Windows CIM and live systemd-host integration still
@@ -224,12 +267,13 @@ require verification on the runner VMs.
 
 ```text
 src/status.js      OS-specific service discovery and pure runner classification
-src/server.js      Local HTTP server and cached read-only status endpoint
+src/server.js      Local HTTP server and cached read-only status/job endpoints
+src/jobs.js        Background worker execution collector and SQLite storage
 public/            HTML, CSS, JavaScript dashboard (no external resources)
 test/              Automated Node.js tests
 ```
 
-## CI/CD — automatic VM deployment
+## CI/CD - automatic VM deployment
 
 Ordinary code changes run tests; YAML-only changes do not automatically trigger
 CI. Public pull requests run on disposable GitHub-hosted runners. Trusted main
@@ -298,8 +342,8 @@ version tag:
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v1.0.0 -m "GitHub Runner Dashboard v1.0.0"
-git push origin v1.0.0
+git tag -a v1.1.0 -m "GitHub Runner Dashboard v1.1.0"
+git push origin v1.1.0
 ```
 
 The deployment jobs run on the target VMs themselves with no SSH or additional

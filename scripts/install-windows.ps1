@@ -10,8 +10,8 @@ if (-not $NodePath -or -not (Test-Path -LiteralPath $NodePath -PathType Leaf)) {
     throw 'Install Node.js machine-wide, then provide the absolute path to node.exe.'
 }
 $NodePath = (Resolve-Path -LiteralPath $NodePath).Path
-& $NodePath -e 'if (Number(process.versions.node.split(".")[0]) < 20) process.exit(1)'
-if ($LASTEXITCODE -ne 0) { throw 'Node.js 20 or later is required.' }
+& $NodePath -e "require('node:sqlite')"
+if ($LASTEXITCODE -ne 0) { throw 'Node.js 22.13 or later with built-in SQLite is required.' }
 $root = Join-Path $env:ProgramData 'GitHubRunnerDashboard'
 $taskName = 'GitHub Runner Dashboard'
 $runnerServices = @(Get-CimInstance Win32_Service -Filter "Name LIKE 'actions.runner.%'")
