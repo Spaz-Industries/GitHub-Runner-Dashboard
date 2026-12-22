@@ -310,9 +310,37 @@ reconstruct unavailable files or unobserved output.
   `GET /api/logs/<opaque-id>/download`. No source filesystem path is returned.
 
 Complete workflow console output, reliable per-job log association and
-GitHub-confirmed conclusions remain Phase 4. Verify that the collector has
+GitHub-confirmed conclusions remain planned optional enrichment (Phase 4B). Verify that the collector has
 read access under each existing unprivileged supervisor account; do not grant
 administrator/root privileges to the dashboard or widen ACLs indiscriminately.
+
+## Intelligent diagnostics (Phase 4A)
+
+The **Diagnostic findings** panel classifies explicit local error signatures
+(storage exhaustion, memory allocation, permissions, DNS, connection failures,
+runner session conflicts, dependency conflicts, reported test failures, nonzero exit codes, and release-tag mismatch when present). Each finding
+shows a fixed safe explanation, suggested next action, runner, event count,
+number of source files, last recorded timestamp and an evidence link. Events
+are grouped by runner and finding type, not by job. The latest host observation
+also highlights memory usage of 90% or more and stopped/attention services.
+An observed signal is not proof of the ultimate cause or of a GitHub job failure.
+
+The dashboard classifies recognized warning/error messages at collection time,
+after the sensitive-message check, storing a fixed signature instead of the
+message (including in opt-in detail mode). No raw message values are added to
+safe archives. Previously archived generic error summaries remain unclassified;
+expired or discarded details cannot be recovered. The report is read-only,
+covers at most the 12 most recently modified archived files (up to 2 MiB each),
+and lists at most 30 archive findings. Limited captures and collection status
+are shown; historical findings do not imply ongoing failures. No findings does
+not imply successful jobs or a healthy VM. The panel refreshes every 15 seconds
+when auto-refresh is enabled; Analyze refreshes it on demand.
+
+Local endpoint: `GET /api/diagnostics`. It returns fixed diagnostic explanations,
+counts, opaque source IDs, coverage metadata and the latest host observations.
+Recommendations are advisory only; no scripts, restarts, cleanup, or deployment
+actions are executed by the diagnostic engine. Workflow console analysis,
+authoritative job outcomes and longitudinal performance trends remain later work.
 
 ## Tests
 
@@ -336,6 +364,7 @@ src/status.js      OS-specific service discovery and pure runner classification
 src/server.js      Local HTTP server and cached read-only status/job endpoints
 src/jobs.js        Background worker execution collector and SQLite storage
 src/logs.js        Bounded local diagnostics collection, sanitization and archive
+src/diagnostics.js Rule-based safe findings, evidence aggregation and host checks
 public/            HTML, CSS, JavaScript dashboard (no external resources)
 test/              Automated Node.js tests
 ```
@@ -409,8 +438,9 @@ version tag:
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v1.3.0 -m "GitHub Runner Dashboard v1.3.0"
-git push origin v1.3.0
+git show origin/main:package.json
+git tag -a v1.4.0 origin/main -m "GitHub Runner Dashboard v1.4.0"
+git push origin v1.4.0
 ```
 
 The deployment jobs run on the target VMs themselves with no SSH or additional
