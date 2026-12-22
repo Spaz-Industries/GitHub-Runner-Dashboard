@@ -27,6 +27,19 @@
 <div id="insights-results" class="insights-grid"></div>
 <p id="insights-empty" class="empty" hidden></p>
 </section>
+<section class="panel github-panel" aria-labelledby="github-title">
+<div class="panel-head"><div><h2 id="github-title">GitHub workflow jobs</h2><p class="muted">Optional GitHub-confirmed metadata for explicitly mapped runners</p></div><button id="github-refresh" type="button">Refresh view</button></div>
+<div class="jobs-controls"><p id="github-status" role="status" class="muted">Checking configuration…</p></div>
+<div class="scroll" id="github-table" hidden><table><thead><tr><th>Repository / job</th><th>Runner</th><th>Result</th><th>Started</th><th>Details</th></tr></thead><tbody id="github-rows"></tbody></table></div>
+<p id="github-empty" class="empty" hidden></p>
+</section>
+<dialog id="github-detail" aria-labelledby="github-detail-title">
+<div class="panel-head"><h2 id="github-detail-title">Workflow job</h2><button id="github-close" type="button">Close</button></div>
+<div class="jobs-detail-body"><dl id="github-fields"></dl><a id="github-link" target="_blank" rel="noopener noreferrer" class="download-link">Open job in GitHub</a>
+<h3 class="github-subhead">Workflow steps</h3><div id="github-steps"></div>
+<h3 class="github-subhead">Console findings</h3><p class="muted">Completed job logs are sampled on demand. Only safe signatures and recommended actions are displayed; raw console text is not stored.</p>
+<button id="github-analyze" type="button">Analyze completed log</button><p id="github-analysis-status" role="status" class="muted"></p><div id="github-findings"></div></div>
+</dialog>
 <section class="panel jobs-panel" aria-labelledby="jobs-title">
 <div class="panel-head"><div><h2 id="jobs-title">Job history</h2><p class="muted">Local worker executions, not GitHub-confirmed results</p></div><span id="jobs-active" class="badge unknown">Waiting for observations</span></div>
 <div class="jobs-controls">
@@ -70,4 +83,5 @@
 <script src="/jobs.js" defer></script>
 <script src="/logs.js" defer></script>
 <script src="/diagnostics.js" defer></script>
+<script src="/github.js" defer></script>
 </body></html>

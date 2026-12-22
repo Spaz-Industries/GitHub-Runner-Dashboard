@@ -309,8 +309,7 @@ reconstruct unavailable files or unobserved output.
   `GET /api/logs/<opaque-id>` (optional q, limit and offset), and
   `GET /api/logs/<opaque-id>/download`. No source filesystem path is returned.
 
-Complete workflow console output, reliable per-job log association and
-GitHub-confirmed conclusions remain planned optional enrichment (Phase 4B). Verify that the collector has
+Optional GitHub-confirmed workflow metadata and completed console analysis are described below. Local runner archives still cannot establish exact worker-to-GitHub-job association. Verify that the collector has
 read access under each existing unprivileged supervisor account; do not grant
 administrator/root privileges to the dashboard or widen ACLs indiscriminately.
 
@@ -339,8 +338,94 @@ when auto-refresh is enabled; Analyze refreshes it on demand.
 Local endpoint: `GET /api/diagnostics`. It returns fixed diagnostic explanations,
 counts, opaque source IDs, coverage metadata and the latest host observations.
 Recommendations are advisory only; no scripts, restarts, cleanup, or deployment
-actions are executed by the diagnostic engine. Workflow console analysis,
-authoritative job outcomes and longitudinal performance trends remain later work.
+actions are executed by the diagnostic engine. Optional workflow console analysis and authoritative GitHub job outcomes are described below; longitudinal performance trends remain later work.
+
+## Optional GitHub workflow enrichment (Phase 4B)
+
+The local dashboard still works without network access or credentials. To see
+authoritative GitHub workflow/job/step status, conclusions, run ID and current
+attempt, branch or tag, commit, associated PR numbers and runner assignment,
+create a private `github.json` in the same stable data directory as
+`jobs.sqlite`:
+
+- Managed Windows: `C:\ProgramData\GitHubRunnerDashboard\data\github.json`
+- Managed Linux: `/opt/github-runner-dashboard/data/github.json`
+- Manual mode: the normal platform-specific data directory (or
+  `DASHBOARD_DATA_DIR` if set).
+
+Example (replace repository, numeric GitHub runner ID(s), and local identity
+with the values for **this VM**):
+
+```json
+{
+  "repositories": [
+    {
+      "repository": "Spaz-Industries/GitHub-Runner-Dashboard",
+      "runners": [
+        {
+          "githubRunnerId": 6,
+          "localRunnerId": "actions.runner.Spaz-Industries.Vyper-Build"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Find the local identity in Local runners or Job history > Details. To find
+the numeric GitHub runner ID, inspect the JSON for a known job on that VM at
+`https://api.github.com/repos/OWNER/REPO/actions/jobs/JOB_ID` (the `runner_id`
+field). Verify `runner_name` against your installation before writing the
+mapping. Repeat for each local runner and repository, up to four repositories
+and 16 mappings per repository. IDs are matched exactly, never by similar
+runner names, timestamps or PID. These are **administrator-configured**
+assignments, not automatic proof of a particular local execution's identity.
+Incorrect mappings can display jobs from a different VM; do not configure them.
+For each deployment VM, configure its own mappings, not those of the other VM.
+
+For public repositories, omit the token (recommended). For private repositories
+an optional top-level `"token"` string may hold a dedicated fine-grained
+personal access token restricted to the selected repositories, with read-only
+Actions permission and automatically granted read-only metadata. See the
+[GitHub jobs API](https://docs.github.com/en/rest/actions/workflow-jobs)
+for permissions. **The runner and dashboard currently share a service
+identity. Any workflow executing as that account could read a configured
+token. Do not configure a token on a VM that executes untrusted workflows.**
+Prefer public unauthenticated mode; for private repositories, use only trusted
+workloads, restrict filesystem ACLs to the service account and administrators,
+and rotate/revoke credentials if exposed. Never put a token in the repository,
+release, terminal command history, or GitHub workflow, and never reuse runner
+registration credentials. The dashboard does not read runner credentials.
+
+Restart the dashboard supervisor/task after creating or changing the private
+file, or restart your manually launched Node process. No reinstall is needed.
+A malformed config disables only optional GitHub monitoring. The background
+collector queries the five most recent runs per repository and up to two
+50-job pages for each run's latest attempt, every 30 minutes unauthenticated
+or five minutes authenticated. The view refreshes from that cached snapshot;
+Refresh view does not force another GitHub query. The report labels sample
+limits and stale or failed queries. Rate-limit headers and Retry-After are
+honored; a failed query retains the last successful snapshot in memory.
+Queued jobs with no assigned runner ID and jobs not present in the sample
+are not shown. The local worker history remains independent and persistent.
+
+Select a GitHub job's Details to inspect its steps, then **Analyze completed
+log** to retrieve at most the first 2 MiB of its completed console output.
+The dashboard follows only recognized HTTPS signed-log destinations without
+sending the API token. It displays fixed error signatures, confidence and
+recommendations, not raw log lines. Unannotated signatures can be echoed
+commands and are explicitly marked for investigation. Open the exact job in
+GitHub for full console evidence. The 30 most recently analyzed results are
+cached in memory; the remote metadata and safe console findings are not a
+durable GitHub log archive and are lost on restart. Logs unavailable due to
+retention or permissions remain unavailable. No actions are taken against
+GitHub or the runner.
+
+Read-only endpoints: `GET /api/github/jobs` and
+`GET /api/github/diagnose?job=ENCODED_JOB_KEY` (only known, completed mapped
+jobs from the cached snapshot and only one analysis at a time, with cooldown).
+The API does not expose the configured token, source paths, signed URLs or
+raw console bytes. No workflow or deployment changes are required.
 
 ## Tests
 
@@ -365,6 +450,7 @@ src/server.js      Local HTTP server and cached read-only status/job endpoints
 src/jobs.js        Background worker execution collector and SQLite storage
 src/logs.js        Bounded local diagnostics collection, sanitization and archive
 src/diagnostics.js Rule-based safe findings, evidence aggregation and host checks
+src/github.js      Optional, bounded GitHub read-only enrichment
 public/            HTML, CSS, JavaScript dashboard (no external resources)
 test/              Automated Node.js tests
 ```
@@ -439,8 +525,8 @@ version tag:
 git switch main
 git pull --ff-only
 git show origin/main:package.json
-git tag -a v1.4.0 origin/main -m "GitHub Runner Dashboard v1.4.0"
-git push origin v1.4.0
+git tag -a v1.5.0 origin/main -m "GitHub Runner Dashboard v1.5.0"
+git push origin v1.5.0
 ```
 
 The deployment jobs run on the target VMs themselves with no SSH or additional
