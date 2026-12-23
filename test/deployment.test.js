@@ -3,8 +3,17 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { releaseInfo, parsePointer, compareVersions, readPointer, writePointer } from '../scripts/deployment.mjs';
+import { versionFromTag, releaseInfo, parsePointer, compareVersions, readPointer, writePointer } from '../scripts/deployment.mjs';
 const commit = 'a'.repeat(64);
+test('release tags derive valid three-part versions and reject malformed tags', () => {
+  assert.equal(versionFromTag('v1.5.1'), '1.5.1');
+  assert.equal(versionFromTag('v0.0.1'), '0.0.1');
+  assert.throws(() => versionFromTag('1.5.1'));
+  assert.throws(() => versionFromTag('v01.5.1'));
+  assert.throws(() => versionFromTag('v1.5'));
+  assert.throws(() => versionFromTag('v1.5.1-rc1'));
+  assert.throws(() => versionFromTag(null));
+});
 test('release pointers reject traversal and incorrect version formats', () => {
   const release = releaseInfo('1.0.0', commit);
   assert.deepEqual(parsePointer(release), release);

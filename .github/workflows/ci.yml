@@ -49,7 +49,7 @@ jobs:
           commit="$(git rev-parse HEAD)"
           test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           git merge-base --is-ancestor "$commit" refs/remotes/origin/main
-          node --input-type=module -e 'import {readFileSync} from "node:fs"; import {releaseInfo} from "./scripts/deployment.mjs"; const version=JSON.parse(readFileSync("package.json","utf8")).version; releaseInfo(version,process.argv[1]); if(process.env.GITHUB_REF_NAME !== "v"+version) throw Error("Tag must match package.json");' "$commit"
+          node --input-type=module -e 'import {releaseInfo, versionFromTag} from "./scripts/deployment.mjs"; releaseInfo(versionFromTag(process.env.GITHUB_REF_NAME), process.argv[1]);' "$commit"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   quality:

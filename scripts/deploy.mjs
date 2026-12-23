@@ -1,14 +1,13 @@
-import { access, cp, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { releaseInfo, readPointer, writePointer, compareVersions, deployRoot, healthMatches } from './deployment.mjs';
+import { versionFromTag, releaseInfo, readPointer, writePointer, compareVersions, deployRoot, healthMatches } from './deployment.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 const pkg = JSON.parse(await readFile(path.join(source, 'package.json'), 'utf8'));
-const release = releaseInfo(pkg.version, process.env.RELEASE_COMMIT);
-if (process.env.RELEASE_TAG !== 'v' + release.version) throw new Error('Tag does not match package.json version.');
+const release = releaseInfo(versionFromTag(process.env.RELEASE_TAG), process.env.RELEASE_COMMIT);
 const root = deployRoot();
 const port = Number(process.env.DASHBOARD_PORT || 8787);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid dashboard port.');
@@ -26,9 +25,10 @@ const staging = path.join(releases, '.stage-' + randomUUID());
 try {
   await mkdir(staging);
   // The application is dependency-free; copy only runtime files, not the checkout or secrets.
-  for (const item of ['package.json', 'src', 'public']) {
+  for (const item of ['src', 'public']) {
     await cp(path.join(source, item), path.join(staging, item), { recursive: true, errorOnExist: true });
   }
+  await writeFile(path.join(staging, 'package.json'), JSON.stringify({ ...pkg, version: release.version }, null, 2) + '\n');
   try { await rename(staging, target); }
   catch (error) {
     if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(error.code)) throw error;
