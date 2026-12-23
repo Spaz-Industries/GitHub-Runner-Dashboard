@@ -5,6 +5,13 @@ import { randomUUID } from 'node:crypto';
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
+export function versionFromTag(tag) {
+  if (typeof tag !== 'string' || !tag.startsWith('v') || !versionPattern.test(tag.slice(1))) {
+    throw new Error('Release tag must be v followed by a three-part numeric version.');
+  }
+  return tag.slice(1);
+}
+
 export function releaseInfo(version, commit) {
   if (typeof version !== 'string' || !versionPattern.test(version) ||
       typeof commit !== 'string' || !commitPattern.test(commit)) {
