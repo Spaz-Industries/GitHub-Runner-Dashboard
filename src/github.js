@@ -16,6 +16,8 @@ const MAX_JOB_PAGES = 2;
 const JOB_PAGE = 50;
 const MAX_ROWS = 200;
 const MAX_LOG_CACHE = 30;
+const MAX_ETAG_CACHE = 64;
+const MAX_COMPLETED_RUN_CACHE = 64;
 
 export function parseGithubConfig(value) {
   if (!value || !Array.isArray(value.repositories) || !value.repositories.length ||
@@ -91,6 +93,7 @@ async function boundedBody(response, limit = MAX_BYTES) {
 
 export function createGithubClient(config, { fetchImpl = fetch, now = Date.now } = {}) {
   let blockedUntil = 0;
+  const etagCache = new Map();
   function backoff(response) {
     const retry = Number(response.headers.get('retry-after'));
     const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000;
@@ -99,9 +102,14 @@ export function createGithubClient(config, { fetchImpl = fetch, now = Date.now }
       blockedUntil = Math.max(blockedUntil, now() + 60000, retry > 0 ? now() + retry * 1000 : 0, reset || 0);
     }
   }
-  async function request(endpoint) {
+  async function request(endpoint, extraHeaders = null) {
     if (now() < blockedUntil) throw new RateLimited();
-    const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'GitHub-Runner-Dashboard',
+      ...extraHeaders
+    };
     if (config.token) headers.Authorization = 'Bearer ' + config.token;
     const response = await fetchImpl(API + endpoint, { headers, redirect: 'manual', signal: AbortSignal.timeout(15000) });
     backoff(response);
@@ -111,11 +119,25 @@ export function createGithubClient(config, { fetchImpl = fetch, now = Date.now }
     return response;
   }
   async function json(endpoint) {
-    const response = await request(endpoint);
+    const cached = etagCache.get(endpoint);
+    const response = await request(endpoint, cached?.etag ? { 'If-None-Match': cached.etag } : null);
+    if (response.status === 304 && cached) {
+      await response.body?.cancel().catch(() => {});
+      etagCache.delete(endpoint);
+      etagCache.set(endpoint, cached);
+      return { value: cached.value, next: cached.next };
+    }
     if (!response.ok) { await response.body?.cancel().catch(() => {}); throw Error('GitHub API unavailable'); }
     const data = await boundedBody(response);
     if (data.truncated) throw Error('GitHub response exceeds scan limit');
-    return { value: JSON.parse(data.text), next: /rel="next"/.test(response.headers.get('link') || '') };
+    const result = { value: JSON.parse(data.text), next: /rel="next"/.test(response.headers.get('link') || '') };
+    const etag = response.headers.get('etag');
+    if (etag && etag.length <= 256) {
+      etagCache.delete(endpoint);
+      if (etagCache.size >= MAX_ETAG_CACHE) etagCache.delete(etagCache.keys().next().value);
+      etagCache.set(endpoint, { etag, ...result });
+    }
+    return result;
   }
   async function logs(repository, id) {
     const response = await request('/repos/' + repository + '/actions/jobs/' + id + '/logs');
@@ -152,7 +174,7 @@ function projectJob(repository, run, job, mapping) {
   };
 }
 
-export async function collectGithubJobs(config, client) {
+export async function collectGithubJobs(config, client, completedRunCache = null) {
   const rows = [];
   let limited = false, runsScanned = 0;
   for (const { repository, runners } of config.repositories) {
@@ -163,6 +185,20 @@ export async function collectGithubJobs(config, client) {
     for (const run of runs.value.workflow_runs.slice(0, MAX_RUNS)) {
       if (!positive(run?.id) || !positive(run.run_attempt)) continue;
       runsScanned++;
+      const runKey = repository + ':' + run.id + ':' + run.run_attempt;
+      const runCompleted = run.status === 'completed';
+      if (completedRunCache && runCompleted && completedRunCache.has(runKey)) {
+        const cached = completedRunCache.get(runKey);
+        completedRunCache.delete(runKey);
+        completedRunCache.set(runKey, cached);
+        for (const row of cached.rows) {
+          if (!rows.some(x => x.key === row.key)) rows.push(row);
+        }
+        limited ||= cached.limited;
+        continue;
+      }
+      const runRows = [];
+      let runLimited = false;
       for (let page = 1; page <= MAX_JOB_PAGES; page++) {
         const jobs = await client.json(root + '/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=' + JOB_PAGE + '&page=' + page);
         if (!Array.isArray(jobs.value.jobs)) throw Error('Invalid job response');
@@ -170,11 +206,20 @@ export async function collectGithubJobs(config, client) {
           const mapping = runners.find(x => x.githubRunnerId === job?.runner_id);
           if (!mapping) continue;
           const row = projectJob(repository, run, job, mapping);
-          if (row && !rows.some(x => x.key === row.key)) rows.push(row);
+          if (row && !runRows.some(x => x.key === row.key)) runRows.push(row);
         }
         const more = jobs.next || jobs.value.total_count > page * JOB_PAGE;
         if (!more) break;
-        if (page === MAX_JOB_PAGES) limited = true;
+        if (page === MAX_JOB_PAGES) runLimited = true;
+      }
+      for (const row of runRows) {
+        if (!rows.some(x => x.key === row.key)) rows.push(row);
+      }
+      limited ||= runLimited;
+      if (completedRunCache && runCompleted && runRows.every(x => x.status === 'completed')) {
+        completedRunCache.delete(runKey);
+        if (completedRunCache.size >= MAX_COMPLETED_RUN_CACHE) completedRunCache.delete(completedRunCache.keys().next().value);
+        completedRunCache.set(runKey, { rows: runRows, limited: runLimited });
       }
     }
   }
@@ -187,11 +232,12 @@ export function createGithubMonitor({ config, client = config && createGithubCli
   let state = { status: initialStatus, jobs: [], limited: false, runsScanned: 0, observedAt: null };
   let timer, pending, stopped = false, logPending, nextLogAt = 0;
   const logCache = new Map();
+  const completedRunCache = new Map();
   function poll() {
     if (!config || stopped) return Promise.resolve();
     if (!pending) pending = (async () => {
       try {
-        const report = await collectGithubJobs(config, client);
+        const report = await collectGithubJobs(config, client, completedRunCache);
         state = { ...report, status: 'ok', observedAt: new Date(now()).toISOString() };
       } catch (error) {
         state = { ...state, status: error instanceof RateLimited ? 'rate-limited' : 'unavailable' };

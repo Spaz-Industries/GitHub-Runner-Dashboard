@@ -138,3 +138,42 @@ test('GitHub endpoints are read-only, optional and reject cross-site analysis re
     assert.equal((await fetch(base + '/github.js')).status, 200);
   } finally { server.close(); await once(server, 'close'); }
 });
+
+test('API sends User-Agent and reuses cached JSON on 304 Not Modified via ETag / If-None-Match', async () => {
+  const seenHeaders = [];
+  const client = createGithubClient(config, { fetchImpl: async (_url, options) => {
+    seenHeaders.push(options.headers);
+    if (seenHeaders.length === 1) {
+      return reply({ workflow_runs: [run] }, { etag: 'W/"runs-etag-1"' });
+    }
+    return new Response(null, { status: 304, headers: { etag: 'W/"runs-etag-1"' } });
+  } });
+  const first = await client.json('/repos/org/repo/actions/runs?per_page=5&page=1');
+  const second = await client.json('/repos/org/repo/actions/runs?per_page=5&page=1');
+  assert.equal(seenHeaders[0]['User-Agent'], 'GitHub-Runner-Dashboard');
+  assert.equal(seenHeaders[0]['If-None-Match'], undefined);
+  assert.equal(seenHeaders[1]['If-None-Match'], 'W/"runs-etag-1"');
+  assert.deepEqual(second, first);
+});
+
+test('monitor caches jobs for completed runs across polls while still refreshing active runs', async () => {
+  const jobFetches = [];
+  const completedRun = { ...run, id: 200, status: 'completed' };
+  const activeRun = { ...run, id: 201, status: 'in_progress' };
+  const client = { json: async route => {
+    if (!route.includes('/attempts/')) return { value: { workflow_runs: [completedRun, activeRun], total_count: 2 }, next: false };
+    jobFetches.push(route);
+    return route.includes('/200/')
+      ? { value: { jobs: [job(2001, 6)], total_count: 1 }, next: false }
+      : { value: { jobs: [{ ...job(2011, 7), status: 'in_progress', conclusion: null }], total_count: 1 }, next: false };
+  } };
+  const monitor = createGithubMonitor({ config, client });
+  await monitor.poll();
+  assert.equal(jobFetches.length, 2);
+  assert.equal(monitor.report().jobs.length, 2);
+  await monitor.poll();
+  assert.equal(jobFetches.length, 3);
+  assert.ok(jobFetches[2].includes('/201/'));
+  assert.equal(monitor.report().jobs.length, 2);
+  await monitor.stop();
+});
