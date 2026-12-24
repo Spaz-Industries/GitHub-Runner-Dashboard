@@ -427,6 +427,27 @@ jobs from the cached snapshot and only one analysis at a time, with cooldown).
 The API does not expose the configured token, source paths, signed URLs or
 raw console bytes. No workflow or deployment changes are required.
 
+## Utilization & trends
+
+The **Utilization & trends** panel summarizes local runner utilization,
+observed local worker durations, and (when optional GitHub enrichment is
+configured) GitHub-confirmed success/failure rates and job durations per
+repository and mapped runner over selectable **24h**, **7d**, and **30d**
+windows with optional runner filtering.
+
+- **Local observations vs. GitHub outcomes:** Local utilization merges
+  overlapping observed worker intervals clipped to the selected window, and
+  local durations (`avg`, `median/p50`, `p95`) measure observed worker process
+  lifetime from `jobs.sqlite` (`first_seen_at` to `exit_observed_at`). Local
+  worker exits are never treated as GitHub pass/fail outcomes.
+- **Optional GitHub trends:** When `github.json` is configured, confirmed job
+  conclusions (`success`, `failure`, `cancelled`, `other`) and GitHub job
+  durations are aggregated per repository and per mapped runner from the
+  bounded recent-run snapshot. Sample limits and unconfigured states are
+  labelled explicitly.
+- **Read-only endpoint:** `GET /api/trends?window=24h|7d|30d&runner=FILTER`
+  returns bounded JSON analytics with no network calls triggered on page load.
+
 ## Tests
 
 ```shell
@@ -451,6 +472,7 @@ src/jobs.js        Background worker execution collector and SQLite storage
 src/logs.js        Bounded local diagnostics collection, sanitization and archive
 src/diagnostics.js Rule-based safe findings, evidence aggregation and host checks
 src/github.js      Optional, bounded GitHub read-only enrichment
+src/trends.js      Local utilization, duration and optional GitHub outcome trends
 public/            HTML, CSS, JavaScript dashboard (no external resources)
 test/              Automated Node.js tests
 ```

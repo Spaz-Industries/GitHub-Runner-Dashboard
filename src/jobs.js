@@ -48,6 +48,7 @@ export function createJobStore(db) {
         UNIQUE(pid, process_started_at)
       );
       CREATE INDEX IF NOT EXISTS executions_recent ON executions(first_seen_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS executions_exit ON executions(exit_observed_at);
     `);
   } catch (error) { db.close(); throw error; }
   const insert = db.prepare(`INSERT INTO executions
@@ -75,6 +76,13 @@ export function createJobStore(db) {
       exit_observed_at AS exitObservedAt,
       CASE WHEN exit_observed_at IS NULL THEN 'observed_running' ELSE 'worker_exited' END AS state
       FROM executions ${where} ORDER BY first_seen_at DESC, id DESC LIMIT ? OFFSET ?`);
+  const rangeQuery = db.prepare(`SELECT id, pid, process_started_at AS processStartedAt,
+      runner_id AS runnerId, runner_name AS runnerName,
+      first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt,
+      exit_observed_at AS exitObservedAt
+      FROM executions
+      WHERE (? IS NULL OR exit_observed_at IS NULL OR exit_observed_at >= ?)
+      ORDER BY first_seen_at DESC, id DESC LIMIT ?`);
   function readPage(options) {
     const page = jobPage(options);
     const values = params(page);
@@ -82,6 +90,17 @@ export function createJobStore(db) {
       jobs: list.all(...values, page.limit, page.offset).map(row => ({ ...row })),
       total: count.get(...values).total,
       activeTotal: activeCount.get().total
+    };
+  }
+  function inRange({ since = null, limit = 5000 } = {}) {
+    if ((since !== null && (typeof since !== 'string' || !Number.isFinite(Date.parse(since)))) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 10000) {
+      throw new RangeError('Invalid job range');
+    }
+    const rows = rangeQuery.all(since, since, limit + 1);
+    return {
+      jobs: rows.slice(0, limit).map(row => ({ ...row })),
+      truncated: rows.length > limit
     };
   }
   return {
@@ -109,6 +128,7 @@ export function createJobStore(db) {
     },
     list(options) { return readPage(options).jobs; },
     page: readPage,
+    inRange,
     close() { db.close(); }
   };
 }
@@ -148,6 +168,10 @@ export function createJobCollector({ getSnapshot, openStore = openJobStore, inte
     },
     history(page) {
       const result = store ? store.page(page) : { jobs: [], total: 0, activeTotal: 0 };
+      return { collection: { ...state }, ...result };
+    },
+    range(options) {
+      const result = store ? store.inRange(options) : { jobs: [], truncated: false };
       return { collection: { ...state }, ...result };
     },
     async stop() {

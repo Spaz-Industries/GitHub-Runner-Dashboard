@@ -8,6 +8,7 @@ import { createJobCollector, jobPage } from './jobs.js';
 import { createLogCollector } from './logs.js';
 import { archiveInsights, hostInsights } from './diagnostics.js';
 import { loadGithubConfig, createGithubMonitor } from './github.js';
+import { buildTrendsReport } from './trends.js';
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -16,6 +17,7 @@ const assets = {
   '/github.js': ['github.js', 'text/javascript; charset=utf-8'],
   '/logs.js': ['logs.js', 'text/javascript; charset=utf-8'],
   '/jobs.js': ['jobs.js', 'text/javascript; charset=utf-8'],
+  '/trends.js': ['trends.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
 export function cachedSnapshot(getSnapshot = snapshot) {
@@ -60,6 +62,23 @@ export function createServer(getSnapshot = snapshot, jobs = null, logs = null, g
         }
         const value = jobs.history(page);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
+      } else if (route === '/api/trends' && jobs) {
+        const query = new URL(req.url, 'http://127.0.0.1').searchParams;
+        let report;
+        try {
+          report = buildTrendsReport({
+            jobs,
+            github,
+            query: { window: query.get('window') ?? '7d', runner: query.get('runner') ?? '' }
+          });
+        } catch (error) {
+          if (error instanceof RangeError) {
+            res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Invalid trends filter' }));
+            return;
+          }
+          throw error;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(report));
       } else if (github && route === '/api/github/jobs') {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(github.report()));
       } else if (github && route === '/api/github/diagnose') {

@@ -33,6 +33,36 @@
 <div class="scroll" id="github-table" hidden><table><thead><tr><th>Repository / job</th><th>Runner</th><th>Result</th><th>Started</th><th>Details</th></tr></thead><tbody id="github-rows"></tbody></table></div>
 <p id="github-empty" class="empty" hidden></p>
 </section>
+<section class="panel trends-panel" aria-labelledby="trends-title">
+<div class="panel-head"><div><h2 id="trends-title">Utilization &amp; trends</h2><p class="muted">Local runner utilization and observed durations; optional GitHub-confirmed outcomes shown separately</p></div><button id="trends-refresh" type="button">Refresh trends</button></div>
+<div class="jobs-controls">
+<form id="trends-filter" class="trends-filter">
+<label for="trends-window">Window</label>
+<select id="trends-window"><option value="24h">Last 24 hours</option><option value="7d" selected>Last 7 days</option><option value="30d">Last 30 days</option></select>
+<label for="trends-runner">Runner filter</label>
+<div class="jobs-filter-row"><input id="trends-runner" type="search" maxlength="200" placeholder="Runner name or ID"><button type="submit">Apply</button></div>
+</form>
+<p id="trends-status" class="muted" role="status">Loading trends…</p>
+</div>
+<div class="trends-summary" aria-label="Trend summary">
+<div class="trend-card"><p>Local executions</p><strong id="trends-local-total">—</strong><span id="trends-local-active">Observed worker runs</span></div>
+<div class="trend-card"><p>Local duration (p50 / p95)</p><strong id="trends-local-duration">—</strong><span>Observed local worker lifetime</span></div>
+<div class="trend-card"><p>GitHub success rate</p><strong id="trends-gh-rate">—</strong><span id="trends-gh-counts">Optional GitHub outcomes</span></div>
+<div class="trend-card"><p>GitHub duration (p50 / p95)</p><strong id="trends-gh-duration">—</strong><span>Confirmed GitHub job duration</span></div>
+</div>
+<div class="trends-section">
+<h3 class="trends-subhead">Local runner utilization &amp; observed durations</h3>
+<div class="scroll" id="trends-local-table" hidden><table class="trends-table"><thead><tr><th>Runner</th><th>Utilization</th><th>Executions</th><th>Avg duration</th><th>Median (p50)</th><th>p95</th></tr></thead><tbody id="trends-local-rows"></tbody></table></div>
+<p id="trends-local-empty" class="empty muted" hidden>No local executions observed in this window.</p>
+<h3 class="trends-subhead">Local activity over time</h3>
+<div class="scroll" id="trends-buckets-wrap" hidden><table class="trends-table"><thead><tr><th>Bucket</th><th>Executions</th><th>Busy time</th><th>Avg duration</th></tr></thead><tbody id="trends-buckets-rows"></tbody></table></div>
+<h3 class="trends-subhead">GitHub-confirmed outcomes by repository</h3>
+<div class="scroll" id="trends-repo-table" hidden><table class="trends-table"><thead><tr><th>Repository</th><th>Success rate</th><th>Outcomes</th><th>Avg duration</th><th>Median (p50)</th><th>p95</th></tr></thead><tbody id="trends-repo-rows"></tbody></table></div>
+<h3 class="trends-subhead">GitHub-confirmed outcomes by mapped runner</h3>
+<div class="scroll" id="trends-gh-runner-table" hidden><table class="trends-table"><thead><tr><th>Mapped runner</th><th>Success rate</th><th>Outcomes</th><th>Avg duration</th><th>Median (p50)</th><th>p95</th></tr></thead><tbody id="trends-gh-runner-rows"></tbody></table></div>
+<p id="trends-gh-empty" class="empty muted" hidden></p>
+</div>
+</section>
 <dialog id="github-detail" aria-labelledby="github-detail-title">
 <div class="panel-head"><h2 id="github-detail-title">Workflow job</h2><button id="github-close" type="button">Close</button></div>
 <div class="jobs-detail-body"><dl id="github-fields"></dl><a id="github-link" target="_blank" rel="noopener noreferrer" class="download-link">Open job in GitHub</a>
@@ -84,4 +114,5 @@
 <script src="/logs.js" defer></script>
 <script src="/diagnostics.js" defer></script>
 <script src="/github.js" defer></script>
+<script src="/trends.js" defer></script>
 </body></html>
