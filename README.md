@@ -485,9 +485,11 @@ and validated version-tag builds use your configured self-hosted Windows and Ubu
 runners, including a live detection test that requires the current Actions worker
 to be attributed to its own runner service.
 
-New `v<version>` tags on commits reachable from main trigger CD only after both
-platforms' quality checks pass. The version must exactly match `package.json`.
-Protect main and restrict version-tag creation/update/deletion to trusted
+New `v<version>` tags on commits reachable from `main` trigger CD only after both
+platforms' quality checks pass. The Git release tag (`vX.Y.Z`) is the single
+source of truth for the deployed version; `deploy.mjs` stamps the staged
+`package.json` copy at deploy time so no separate version-bump commit is needed.
+Protect `main` and restrict version-tag creation/update/deletion to trusted
 maintainers. The public repository must be permitted to use only the intended
 self-hosted runner group. Set repository/organization variables `WINDOWS_RUNNER`
 and `LINUX_RUNNER` to JSON label arrays selecting the respective VM if necessary.
@@ -540,30 +542,31 @@ idle until the first release is deployed; port 8787 must be available.
 
 ### Deploy a version
 
-Once both supervisors are installed, update your local main and push the first
-version tag:
+Once both supervisors are installed, update your local `main` and push an
+annotated semantic version tag (`vX.Y.Z`):
 
 ```bash
 git switch main
 git pull --ff-only
-git show origin/main:package.json
-git tag -a v1.5.0 origin/main -m "GitHub Runner Dashboard v1.5.0"
-git push origin v1.5.0
+git tag -a v1.7.0 origin/main -m "GitHub Runner Dashboard v1.7.0"
+git push origin v1.7.0
 ```
 
 The deployment jobs run on the target VMs themselves with no SSH or additional
-credentials. Each copies the verified source commit into its own versioned
-runtime directory outside the Actions checkout, atomically switches the active
-pointer, and waits for the supervisor to restart the Node process. The job checks
-`/healthz` for the exact application version and commit. A failed health check
-restores the previous pointer and verifies rollback when possible. Existing
-published version/commit pairs are not overwritten; downgrades are refused.
-Old release directories are retained for recovery. A tag retry can recover a
-failed deployment on one VM; the two VMs update independently rather than as a
-distributed atomic transaction.
+credentials. Each copies the verified source commit into its own immutable
+versioned runtime directory (`releases/vX.Y.Z-<commit>`) outside the Actions
+checkout, stamps the tag version into the staged `package.json`, atomically
+switches `active.json`, and waits for the supervisor to restart the Node
+process. `deploy.mjs` verifies `/healthz` (exact version and commit) and all
+read-only API/UI endpoints and security headers via `verifyReleaseEndpoints`.
+A failed verification restores the previous `active.json` pointer and confirms
+rollback health when possible. Existing published version/commit pairs are not
+overwritten; downgrades are refused. Old release directories are retained for
+recovery. A tag retry can recover a failed deployment on one VM; the two VMs
+update independently rather than as a distributed atomic transaction.
 
 The dashboard listens on **http://127.0.0.1:8787** on each VM.
-The header displays the running package version and abbreviated deployed commit
+The header displays the running release version and abbreviated deployed commit
 from the server’s uncached `/healthz` endpoint. Hover over the stamp to see the
 full commit. Auto-refresh or the Refresh button rechecks the version, and a
 missing deployment commit or unavailable endpoint is explicitly labelled. It remains running
@@ -571,6 +574,60 @@ after Actions exits and restarts at VM boot. Supervisor changes require an
 administrator to refresh the bootstrap files/restart the OS-managed supervisor.
 Do not also start a manual instance on that port.
 
-For subsequent releases, bump `package.json` in a normal code change, merge,
-and push its new version tag. The live deployment status is available in GitHub
-Actions; the versioned source remains available under Git tags.
+For subsequent releases, merge your PR to `main` and push the next `vX.Y.Z` tag
+pointing to `origin/main` — no `package.json` version-bump commit is required.
+The live deployment status is available in GitHub Actions; the versioned source
+remains available under Git tags.
+
+## Operations, verification & rollback runbook
+
+### Verify a running VM instance
+
+Run the cross-platform endpoint and security-header check locally on either VM:
+
+```bash
+npm run verify
+```
+
+This checks `/healthz` (matching `active.json` when bootstrapped), `/api/status`,
+`/api/jobs`, `/api/logs`, `/api/diagnostics`, `/api/github/jobs`,
+`/api/trends?window=7d`, `/`, security headers (`CSP`, `no-store`, `nosniff`,
+`no-referrer`), and read-only method enforcement (`POST /api/status` → `405`).
+
+### Persistent data layout & upgrade/rollback safety
+
+All durable state lives in `<deployRoot>/data`, outside versioned release
+directories (`<deployRoot>/releases/vX.Y.Z-<commit>`):
+
+- **Windows:** `C:\ProgramData\GitHubRunnerDashboard\data\`
+- **Ubuntu:** `/opt/github-runner-dashboard/data/`
+
+Files stored there (`jobs.sqlite`, `diagnostics.sqlite`, and optional `github.json`)
+are untouched by upgrades, restarts, and rollbacks. Back up this directory
+before major OS maintenance if long-term history retention is required.
+
+### Manual rollback
+
+Automated CI/CD refuses downgrades by design. To manually roll back to a
+previously retained release on a VM:
+
+1. Inspect retained releases under `<deployRoot>/releases/` (each directory is
+   named `vX.Y.Z-<commit>`).
+2. Atomically replace `<deployRoot>/active.json` with the target release
+   pointer (`{"version":"X.Y.Z","commit":"<sha>","directory":"vX.Y.Z-<sha>"}`).
+3. Wait ~5 seconds for the supervisor to reconcile, then run `npm run verify`
+   to confirm `/healthz` reports the rolled-back version and commit and all
+   endpoints pass with existing SQLite data intact.
+
+### Service management & troubleshooting
+
+- **Windows Scheduled Task:** `Get-ScheduledTask -TaskName "GitHub Runner Dashboard"` /
+  `Restart-ScheduledTask` (runs as `NETWORK SERVICE`). Verify port `8787` with
+  `Get-NetTCPConnection -LocalPort 8787`.
+- **Ubuntu systemd service:** `sudo systemctl status github-runner-dashboard` and
+  `journalctl -u github-runner-dashboard -n 100 --no-pager`.
+- **Port 8787 conflict:** Ensure no manual `node src/server.js` process is
+  running alongside the OS supervisor.
+- **GitHub enrichment rate-limited or stale:** Confirm `github.json` syntax in
+  the data directory and check `nextAllowedAt` in `GET /api/github/jobs`; local
+  runner status, job history, diagnostics, and local trends continue unaffected.

@@ -5,6 +5,6 @@
   "description": "Credential-free local GitHub Actions runner status dashboard",
   "type": "module",
   "engines": { "node": ">=22.13.0" },
-  "scripts": { "start": "node src/server.js", "test": "node --test", "smoke": "node scripts/live-smoke.js" },
+  "scripts": { "start": "node src/server.js", "test": "node --test", "smoke": "node scripts/live-smoke.js", "verify": "node scripts/verify-vm.mjs" },
   "license": "MIT"
 }
