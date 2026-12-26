@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { versionFromTag, releaseInfo, readPointer, writePointer, compareVersions, deployRoot, healthMatches } from './deployment.mjs';
+import { versionFromTag, releaseInfo, readPointer, writePointer, validateUpgrade, deployRoot, healthMatches, verifyReleaseEndpoints } from './deployment.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 const pkg = JSON.parse(await readFile(path.join(source, 'package.json'), 'utf8'));
@@ -14,10 +14,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invali
 try { await access(path.join(root, 'supervisor.mjs')); await access(path.join(root, 'deployment.mjs')); }
 catch { throw new Error('VM is not bootstrapped. Run the platform installation script as administrator first: ' + root); }
 const old = await readPointer(root);
-if (old && (compareVersions(old.version, release.version) > 0 ||
-    (old.version === release.version && old.commit !== release.commit))) {
-  throw new Error('Refusing downgrade or replacement of an existing version.');
-}
+validateUpgrade(old, release);
 const releases = path.join(root, 'releases');
 const target = path.join(releases, release.directory);
 await mkdir(releases, { recursive: true });
@@ -52,8 +49,12 @@ await writePointer(root, release);
 const deadline = Date.now() + 45000;
 while (Date.now() < deadline) {
   if (await healthMatches(release, port)) {
-    console.log('Dashboard running:', release.version, release.commit, root);
-    process.exit(0);
+    const verification = await verifyReleaseEndpoints(release, port);
+    if (verification.ok) {
+      console.log('Dashboard running and verified:', release.version, release.commit, root);
+      process.exit(0);
+    }
+    console.warn('Waiting for endpoints to pass verification:', verification.failed.map(f => f.name).join(', '));
   }
   await delay(1000);
 }
