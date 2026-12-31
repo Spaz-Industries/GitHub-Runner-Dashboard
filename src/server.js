@@ -10,6 +10,7 @@ import { buildTrendsReport } from './trends.js';
 
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
+  '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/github.js': ['github.js', 'text/javascript; charset=utf-8'],
   '/jobs.js': ['jobs.js', 'text/javascript; charset=utf-8'],

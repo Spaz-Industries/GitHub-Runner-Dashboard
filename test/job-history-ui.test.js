@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
+const formatScript = await readFile(new URL('../public/format.js', import.meta.url), 'utf8');
 const script = await readFile(new URL('../public/jobs.js', import.meta.url), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const currentTime = new Date().toISOString();
@@ -31,13 +32,13 @@ function setup(fetch) {
   get('jobs-state').value = 'all';
   get('jobs-search').value = '';
   get('auto').checked = true;
-  let tick;
-  runInNewContext(script, {
+  let tick, timerTick;
+  runInNewContext(formatScript + '\n' + script, {
     document: { getElementById: get, createElement: node },
     fetch, AbortController, AbortSignal, URLSearchParams,
-    setInterval(fn) { tick = fn; }
+    setInterval(fn, ms) { if (ms === 1000) timerTick = fn; else tick = fn; }
   });
-  return { get, tick };
+  return { get, tick, timerTick };
 }
 const response = (jobs, total, status = 'ok') => ({ ok: true, json: async () => ({
   jobs, total, activeTotal: 3,
@@ -62,11 +63,10 @@ test('history UI pages, filters globally, shows local details and collection hea
   button.fire('click');
   assert.equal(ui.get('job-detail').open, true);
   assert.equal(ui.get('job-detail-title').textContent, 'Execution #5');
-  assert.equal(ui.get('job-detail-fields').children.at(-1).textContent, 'Unknown');
   const durationLabelIdx = ui.get('job-detail-fields').children.findIndex(n => n.textContent === 'Duration');
   assert.ok(durationLabelIdx >= 0);
-  assert.equal(ui.get('job-detail-fields').children[durationLabelIdx + 1].textContent, '0s');
-  assert.equal(ui.get('jobs-rows').children[0].children[4].textContent, '0s');
+  assert.equal(ui.get('job-detail-fields').children[durationLabelIdx + 1].textContent, '<1s');
+  assert.equal(ui.get('jobs-rows').children[0].children[4].textContent, '<1s');
   ui.get('job-detail-close').fire('click');
   assert.equal(ui.get('job-detail').open, false);
   ui.get('jobs-search').value = 'Runner 5';

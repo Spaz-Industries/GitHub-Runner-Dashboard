@@ -74,6 +74,7 @@ test('dashboard refreshes the running version independently of runner status', a
 });
 
 test('local runners table renders start timestamps and live ticking durations for listener and worker', async () => {
+  const formatScript = await readFile(new URL('../public/format.js', import.meta.url), 'utf8');
   const script = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   const nodes = new Map();
   const makeNode = (tag = '') => ({
@@ -94,30 +95,42 @@ test('local runners table renders start timestamps and live ticking durations fo
     runners: [{
       id: 'actions.runner.Spaz-Industries.Win', name: 'Win', service: 'actions.runner.Spaz-Industries.Win',
       state: 'Running', detail: 'Auto', status: 'busy', listenerPids: [105], workerPids: [106],
-      listenerStartedAt: '2026-12-30T10:00:00Z', workerStartedAt: '2026-12-30T12:04:00Z'
+      listenerStartedAt: '2026-12-22T10:00:00Z', workerStartedAt: '2026-12-30T12:04:00Z'
+    }, {
+      id: 'actions.runner.Spaz-Industries.Idle', name: 'Idle', service: 'actions.runner.Spaz-Industries.Idle',
+      state: 'Running', detail: 'Auto', status: 'listening', listenerPids: [205], workerPids: [],
+      listenerStartedAt: '2026-12-22T10:00:00Z', workerStartedAt: null
     }]
   };
   class FakeDate extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
     static now() { return now; }
   }
-  runInNewContext(script, {
+  const ctx = {
     document: { getElementById, createElement: makeNode },
     Date: FakeDate,
     setInterval(fn, ms) { intervals.push([fn, ms]); },
     AbortSignal,
     fetch: async url => ({ ok: true, json: async () => url === '/healthz' ? { version: '1.5.0', commit } : statusPayload })
-  });
+  };
+  runInNewContext(formatScript + '\n' + script, ctx);
   await new Promise(resolve => setImmediate(resolve));
-  const row = getElementById('rows').children[0];
-  assert.equal(row.children.length, 7);
-  assert.match(row.children[3].children[1].textContent, /^Job: /);
-  assert.equal(row.children[4].children[0].textContent, '2h 5m 30s');
-  assert.equal(row.children[4].children[1].textContent, 'Job: 1m 30s');
+  const busyRow = getElementById('rows').children[0];
+  const idleRow = getElementById('rows').children[1];
+  assert.equal(busyRow.children.length, 6);
+  // Active worker duration is primary and highlighted; listener uptime is muted subtext
+  assert.equal(busyRow.children[4].children[0].textContent, '1m 30s');
+  assert.equal(busyRow.children[4].children[0].className, 'duration-active');
+  assert.match(busyRow.children[4].children[1].textContent, /^Up: 8d 2h 5m$/);
+  // Combined PIDs cell
+  assert.equal(busyRow.children[5].children[0].textContent, 'L: 105');
+  assert.equal(busyRow.children[5].children[1].textContent, 'W: 106');
+  // Idle runner still ticks seconds visibly even when up for multiple days
+  assert.equal(idleRow.children[4].children[0].textContent, '8d 2h 5m 30s');
   now += 5000;
   const ticker = intervals.find(([, ms]) => ms === 1000);
   assert.ok(ticker);
   ticker[0]();
-  assert.equal(row.children[4].children[0].textContent, '2h 5m 35s');
-  assert.equal(row.children[4].children[1].textContent, 'Job: 1m 35s');
+  assert.equal(busyRow.children[4].children[0].textContent, '1m 35s');
+  assert.equal(idleRow.children[4].children[0].textContent, '8d 2h 5m 35s');
 });

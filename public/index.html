@@ -18,7 +18,7 @@
 <section class="panel" aria-labelledby="runners-title">
 <div class="panel-head"><div><h2 id="runners-title">Local runners</h2><p id="timing" class="muted">Waiting for first update</p></div><label class="auto"><input id="auto" type="checkbox" checked> Auto-refresh (5s)</label></div>
 <div id="warnings" role="status" hidden></div>
-<div class="scroll"><table><thead><tr><th>Runner / service</th><th>Local status</th><th>Service state</th><th>Started</th><th>Duration</th><th>Listener PID</th><th>Worker PID</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>Runner / service</th><th>Local status</th><th>Service state</th><th>Started</th><th>Duration</th><th>PIDs</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div id="empty" class="empty" hidden><h3>No runner detected</h3><p>Start or install a GitHub Actions runner service on this VM to see its status here.</p></div>
 </section>
 <section class="panel github-panel" aria-labelledby="github-title">
@@ -86,6 +86,7 @@
 </dialog>
 <p class="disclaimer">Local process and service status only. A listening process is not proof that GitHub considers the runner online. An active worker indicates local job activity, not the GitHub API's busy flag.</p>
 </main>
+<script src="/format.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/jobs.js" defer></script>
 <script src="/github.js" defer></script>

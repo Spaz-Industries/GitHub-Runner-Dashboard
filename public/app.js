@@ -16,30 +16,17 @@ function duration(seconds) {
   const minutes = Math.floor(seconds % 3600 / 60);
   return (days ? days + 'd ' : '') + hours + 'h ' + minutes + 'm';
 }
-function elapsed(ms) {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const days = Math.floor(total / 86400);
-  const hours = Math.floor((total % 86400) / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  if (days > 0) return days + 'd ' + hours + 'h ' + minutes + 'm';
-  if (hours > 0) return hours + 'h ' + minutes + 'm ' + seconds + 's';
-  if (minutes > 0) return minutes + 'm ' + seconds + 's';
-  return seconds + 's';
-}
-function timestamp(value) {
-  if (!value) return '—';
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? new Date(ms).toLocaleString() : '—';
-}
 function tickTimers() {
+  const fmt = globalThis.DashboardFormat;
+  if (!fmt) return;
   const now = Date.now();
   for (const timer of liveTimers) {
-    timer.node.textContent = timer.prefix + elapsed(now - timer.startMs);
+    timer.node.textContent = timer.prefix + fmt.formatElapsed(now - timer.startMs, { includeSecondsWithDays: timer.includeSeconds });
   }
 }
 function gib(bytes) { return (bytes / 1073741824).toFixed(1); }
 function render(data) {
+  const fmt = globalThis.DashboardFormat;
   text('host-name', data.hostname);
   text('host-detail', data.platform + ' · ' + data.logicalCpus + ' logical CPUs');
   text('uptime', duration(data.uptimeSeconds));
@@ -60,28 +47,42 @@ function render(data) {
     badge.append(element('span', labels[status], 'badge ' + status));
     const service = element('td', runner.state);
     if (runner.detail) service.append(element('span', runner.detail, 'service'));
-    const started = element('td');
+    const started = element('td', undefined, 'nowrap');
+    const dur = element('td', undefined, 'pid');
     const listenerStartMs = runner.listenerStartedAt ? Date.parse(runner.listenerStartedAt) : NaN;
     const workerStartMs = runner.workerStartedAt ? Date.parse(runner.workerStartedAt) : NaN;
-    started.append(element('div', Number.isFinite(listenerStartMs) ? timestamp(runner.listenerStartedAt) : '—'));
     if (Number.isFinite(workerStartMs)) {
-      started.append(element('span', 'Job: ' + timestamp(runner.workerStartedAt), 'service'));
-    }
-    const dur = element('td', undefined, 'pid');
-    if (Number.isFinite(listenerStartMs)) {
-      const upNode = element('div', elapsed(now - listenerStartMs));
-      liveTimers.push({ node: upNode, startMs: listenerStartMs, prefix: '' });
+      started.append(element('div', fmt.formatDateTime(runner.workerStartedAt)));
+      if (Number.isFinite(listenerStartMs)) {
+        started.append(element('span', 'Up: ' + fmt.formatDateTime(runner.listenerStartedAt), 'service'));
+      }
+      const jobNode = element('div', fmt.formatElapsed(now - workerStartMs, { includeSecondsWithDays: true }), 'duration-active');
+      liveTimers.push({ node: jobNode, startMs: workerStartMs, prefix: '', includeSeconds: true });
+      dur.append(jobNode);
+      if (Number.isFinite(listenerStartMs)) {
+        const upNode = element('span', 'Up: ' + fmt.formatElapsed(now - listenerStartMs), 'service');
+        liveTimers.push({ node: upNode, startMs: listenerStartMs, prefix: 'Up: ', includeSeconds: false });
+        dur.append(upNode);
+      }
+    } else if (Number.isFinite(listenerStartMs)) {
+      started.append(element('div', fmt.formatDateTime(runner.listenerStartedAt)));
+      const upNode = element('div', fmt.formatElapsed(now - listenerStartMs, { includeSecondsWithDays: true }));
+      liveTimers.push({ node: upNode, startMs: listenerStartMs, prefix: '', includeSeconds: true });
       dur.append(upNode);
     } else {
+      started.append(element('div', '—'));
       dur.append(element('div', '—'));
     }
-    if (Number.isFinite(workerStartMs)) {
-      const jobNode = element('span', 'Job: ' + elapsed(now - workerStartMs), 'service');
-      liveTimers.push({ node: jobNode, startMs: workerStartMs, prefix: 'Job: ' });
-      dur.append(jobNode);
+    const pids = element('td', undefined, 'pid');
+    if (runner.listenerPids.length || runner.workerPids.length) {
+      pids.append(element('div', runner.listenerPids.length ? 'L: ' + runner.listenerPids.join(', ') : 'L: —'));
+      if (runner.workerPids.length) {
+        pids.append(element('span', 'W: ' + runner.workerPids.join(', '), 'service'));
+      }
+    } else {
+      pids.append(element('div', '—'));
     }
-    row.append(name, badge, service, started, dur, element('td', runner.listenerPids.join(', ') || '—', 'pid'),
-      element('td', runner.workerPids.join(', ') || '—', 'pid'));
+    row.append(name, badge, service, started, dur, pids);
     return row;
   });
   $('rows').replaceChildren(...rows);

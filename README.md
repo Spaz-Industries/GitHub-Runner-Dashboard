@@ -512,6 +512,8 @@ directories (`<deployRoot>/releases/vX.Y.Z-<commit>`):
 Files stored there (`jobs.sqlite` and optional `github.json`)
 are untouched by upgrades, restarts, and rollbacks. Back up this directory
 before major OS maintenance if long-term history retention is required.
+If upgrading from `v1.6.1` or earlier, any leftover `diagnostics.sqlite`
+file in `<deployRoot>/data/` is no longer used and can be safely deleted.
 
 ### Manual rollback
 

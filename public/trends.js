@@ -9,14 +9,7 @@
     return element;
   };
   function formatSeconds(value) {
-    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-    const rounded = Math.round(value);
-    if (rounded < 60) return rounded + 's';
-    const hours = Math.floor(rounded / 3600);
-    const minutes = Math.floor((rounded % 3600) / 60);
-    const seconds = rounded % 60;
-    if (hours > 0) return hours + 'h ' + minutes + 'm';
-    return minutes + 'm ' + seconds + 's';
+    return globalThis.DashboardFormat.formatSeconds(value);
   }
   function formatPair(stats) {
     if (!stats || stats.count === 0) return '—';
