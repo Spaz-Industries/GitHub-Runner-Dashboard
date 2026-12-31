@@ -35,7 +35,8 @@ test('workflow UI renders job and step durations and live-ticks in-progress jobs
     steps: [{ number: 1, name: 'Compile', status: 'in_progress', conclusion: null,
       startedAt: '2026-12-22T00:02:30Z', completedAt: null }] };
   let report = { configured: true, status: 'ok', limited: true, runsScanned: 1, observedAt: '2026-12-22T00:00:00Z', jobs: [job, runningJob] };
-  const fetch = async () => ({ ok: true, json: async () => report });
+  const urls = [];
+  const fetch = async url => { urls.push(url); return { ok: true, json: async () => report }; };
   const intervals = [];
   const settle = () => new Promise(resolve => setImmediate(resolve));
   runInNewContext(formatScript + '\n' + script, {
@@ -69,6 +70,12 @@ test('workflow UI renders job and step durations and live-ticks in-progress jobs
   assert.equal(get('github-fields').children.at(-1).textContent, '1m 5s');
   assert.equal(get('github-steps').children[0].children[1].children[0].textContent, '35s');
   get('github-close').events.click();
+
+  report = { configured: true, status: 'unavailable', lastError: 'HTTP 403', runsScanned: 1, jobs: [job] };
+  get('github-refresh').events.click(); await settle();
+  assert.equal(urls.at(-1), '/api/github/jobs?refresh=1');
+  assert.match(get('github-status').textContent, /HTTP 403/);
+  assert.equal(get('github-table').hidden, false);
 
   report = { configured: false, status: 'disabled', jobs: [] };
   get('github-refresh').events.click(); await settle();

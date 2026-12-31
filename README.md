@@ -322,10 +322,13 @@ file, or restart your manually launched Node process. No reinstall is needed.
 A malformed config disables only optional GitHub monitoring. The background
 collector queries the five most recent runs per repository and up to two
 50-job pages for each run's latest attempt, every 30 minutes unauthenticated
-or five minutes authenticated. The view refreshes from that cached snapshot;
-Refresh view does not force another GitHub query. The report labels sample
-limits and stale or failed queries. Rate-limit headers and Retry-After are
-honored; a failed query retains the last successful snapshot in memory.
+or five minutes authenticated. The last successful snapshot is persisted to
+`github-cache.json` in the data directory so past workflow jobs remain visible
+across restarts and deployments. Clicking **Refresh view** triggers a
+cooldown-protected retry (`GET /api/github/jobs?refresh=1`); background UI
+refreshes read the cached snapshot without making GitHub requests. Rate-limit
+headers and Retry-After are honored; a failed query retains the last successful
+snapshot, surfaces the safe HTTP/network error reason, and retries automatically.
 Queued jobs with no assigned runner ID and jobs not present in the sample
 are not shown. The local worker history remains independent and persistent.
 
@@ -509,7 +512,7 @@ directories (`<deployRoot>/releases/vX.Y.Z-<commit>`):
 - **Windows:** `C:\ProgramData\GitHubRunnerDashboard\data\`
 - **Ubuntu:** `/opt/github-runner-dashboard/data/`
 
-Files stored there (`jobs.sqlite` and optional `github.json`)
+Files stored there (`jobs.sqlite`, optional `github.json`, and `github-cache.json`)
 are untouched by upgrades, restarts, and rollbacks. Back up this directory
 before major OS maintenance if long-term history retention is required.
 If upgrading from `v1.6.1` or earlier, any leftover `diagnostics.sqlite`

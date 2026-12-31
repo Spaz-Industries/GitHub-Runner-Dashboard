@@ -1,5 +1,6 @@
 import { lstat, open } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { constants, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { jobDataDir } from './jobs.js';
 
@@ -70,6 +71,67 @@ export async function loadGithubConfig(directory = jobDataDir()) {
 }
 
 class RateLimited extends Error {}
+class GithubHttpError extends Error {
+  constructor(status) {
+    super('GitHub API HTTP ' + status);
+    this.status = status;
+  }
+}
+
+function safeErrorReason(error) {
+  if (error instanceof RateLimited) return 'Rate limit reached';
+  if (error instanceof GithubHttpError) return 'HTTP ' + error.status;
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return 'Request timed out';
+  if (error?.message === 'GitHub response exceeds scan limit') return 'Response exceeded scan limit';
+  return 'Network or API error';
+}
+
+function matchesConfig(job, config) {
+  if (!job || typeof job !== 'object' || typeof job.repository !== 'string') return false;
+  const repo = config.repositories.find(r => r.repository === job.repository);
+  if (!repo) return false;
+  return repo.runners.some(r => r.githubRunnerId === job.githubRunnerId && r.localRunnerId === job.localRunnerId);
+}
+
+export function loadGithubSnapshot(cacheDir, config) {
+  if (!cacheDir || !config) return null;
+  const filename = path.join(cacheDir, 'github-cache.json');
+  try {
+    const stat = statSync(filename);
+    if (!stat.isFile() || stat.size > MAX_BYTES) return null;
+    const parsed = JSON.parse(readFileSync(filename, 'utf8'));
+    if (!parsed || !Array.isArray(parsed.jobs)) return null;
+    const jobs = parsed.jobs.filter(job => matchesConfig(job, config)).slice(0, MAX_ROWS);
+    if (!jobs.length && !parsed.observedAt) return null;
+    return {
+      jobs,
+      limited: Boolean(parsed.limited),
+      runsScanned: Number.isSafeInteger(parsed.runsScanned) && parsed.runsScanned >= 0 ? parsed.runsScanned : 0,
+      observedAt: iso(parsed.observedAt)
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveGithubSnapshot(cacheDir, snapshot) {
+  if (!cacheDir || !snapshot) return;
+  const target = path.join(cacheDir, 'github-cache.json');
+  const temp = path.join(cacheDir, '.github-cache-' + randomUUID() + '.json');
+  try {
+    mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    const payload = JSON.stringify({
+      jobs: snapshot.jobs,
+      limited: Boolean(snapshot.limited),
+      runsScanned: snapshot.runsScanned || 0,
+      observedAt: snapshot.observedAt || null
+    });
+    writeFileSync(temp, payload, { mode: 0o600, flag: 'wx' });
+    renameSync(temp, target);
+  } catch {
+    try { rmSync(temp, { force: true }); } catch { /* ignore */ }
+  }
+}
 async function boundedBody(response, limit = MAX_BYTES) {
   if (!response.body) return { text: '', truncated: false };
   const reader = response.body.getReader();
@@ -125,7 +187,7 @@ export function createGithubClient(config, { fetchImpl = fetch, now = Date.now }
       etagCache.set(endpoint, cached);
       return { value: cached.value, next: cached.next };
     }
-    if (!response.ok) { await response.body?.cancel().catch(() => {}); throw Error('GitHub API unavailable'); }
+    if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new GithubHttpError(response.status); }
     const data = await boundedBody(response);
     if (data.truncated) throw Error('GitHub response exceeds scan limit');
     const result = { value: JSON.parse(data.text), next: /rel="next"/.test(response.headers.get('link') || '') };
@@ -160,76 +222,126 @@ function projectJob(repository, run, job, mapping) {
 
 export async function collectGithubJobs(config, client, completedRunCache = null) {
   const rows = [];
-  let limited = false, runsScanned = 0;
+  let limited = false, runsScanned = 0, succeededRepos = 0, lastRepoError = null;
   for (const { repository, runners } of config.repositories) {
-    const root = '/repos/' + repository + '/actions/runs';
-    const runs = await client.json(root + '?per_page=' + MAX_RUNS + '&page=1');
-    if (!Array.isArray(runs.value.workflow_runs)) throw Error('Invalid workflow response');
-    limited ||= runs.next || runs.value.total_count > MAX_RUNS;
-    for (const run of runs.value.workflow_runs.slice(0, MAX_RUNS)) {
-      if (!positive(run?.id) || !positive(run.run_attempt)) continue;
-      runsScanned++;
-      const runKey = repository + ':' + run.id + ':' + run.run_attempt;
-      const runCompleted = run.status === 'completed';
-      if (completedRunCache && runCompleted && completedRunCache.has(runKey)) {
-        const cached = completedRunCache.get(runKey);
-        completedRunCache.delete(runKey);
-        completedRunCache.set(runKey, cached);
-        for (const row of cached.rows) {
+    try {
+      const root = '/repos/' + repository + '/actions/runs';
+      const runs = await client.json(root + '?per_page=' + MAX_RUNS + '&page=1');
+      if (!Array.isArray(runs.value.workflow_runs)) throw Error('Invalid workflow response');
+      limited ||= runs.next || runs.value.total_count > MAX_RUNS;
+      for (const run of runs.value.workflow_runs.slice(0, MAX_RUNS)) {
+        if (!positive(run?.id) || !positive(run.run_attempt)) continue;
+        runsScanned++;
+        const runKey = repository + ':' + run.id + ':' + run.run_attempt;
+        const runCompleted = run.status === 'completed';
+        if (completedRunCache && runCompleted && completedRunCache.has(runKey)) {
+          const cached = completedRunCache.get(runKey);
+          completedRunCache.delete(runKey);
+          completedRunCache.set(runKey, cached);
+          for (const row of cached.rows) {
+            if (!rows.some(x => x.key === row.key)) rows.push(row);
+          }
+          limited ||= cached.limited;
+          continue;
+        }
+        const runRows = [];
+        let runLimited = false;
+        for (let page = 1; page <= MAX_JOB_PAGES; page++) {
+          const jobs = await client.json(root + '/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=' + JOB_PAGE + '&page=' + page);
+          if (!Array.isArray(jobs.value.jobs)) throw Error('Invalid job response');
+          for (const job of jobs.value.jobs.slice(0, JOB_PAGE)) {
+            const mapping = runners.find(x => x.githubRunnerId === job?.runner_id);
+            if (!mapping) continue;
+            const row = projectJob(repository, run, job, mapping);
+            if (row && !runRows.some(x => x.key === row.key)) runRows.push(row);
+          }
+          const more = jobs.next || jobs.value.total_count > page * JOB_PAGE;
+          if (!more) break;
+          if (page === MAX_JOB_PAGES) runLimited = true;
+        }
+        for (const row of runRows) {
           if (!rows.some(x => x.key === row.key)) rows.push(row);
         }
-        limited ||= cached.limited;
-        continue;
-      }
-      const runRows = [];
-      let runLimited = false;
-      for (let page = 1; page <= MAX_JOB_PAGES; page++) {
-        const jobs = await client.json(root + '/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=' + JOB_PAGE + '&page=' + page);
-        if (!Array.isArray(jobs.value.jobs)) throw Error('Invalid job response');
-        for (const job of jobs.value.jobs.slice(0, JOB_PAGE)) {
-          const mapping = runners.find(x => x.githubRunnerId === job?.runner_id);
-          if (!mapping) continue;
-          const row = projectJob(repository, run, job, mapping);
-          if (row && !runRows.some(x => x.key === row.key)) runRows.push(row);
+        limited ||= runLimited;
+        if (completedRunCache && runCompleted && runRows.every(x => x.status === 'completed')) {
+          completedRunCache.delete(runKey);
+          if (completedRunCache.size >= MAX_COMPLETED_RUN_CACHE) completedRunCache.delete(completedRunCache.keys().next().value);
+          completedRunCache.set(runKey, { rows: runRows, limited: runLimited });
         }
-        const more = jobs.next || jobs.value.total_count > page * JOB_PAGE;
-        if (!more) break;
-        if (page === MAX_JOB_PAGES) runLimited = true;
       }
-      for (const row of runRows) {
-        if (!rows.some(x => x.key === row.key)) rows.push(row);
-      }
-      limited ||= runLimited;
-      if (completedRunCache && runCompleted && runRows.every(x => x.status === 'completed')) {
-        completedRunCache.delete(runKey);
-        if (completedRunCache.size >= MAX_COMPLETED_RUN_CACHE) completedRunCache.delete(completedRunCache.keys().next().value);
-        completedRunCache.set(runKey, { rows: runRows, limited: runLimited });
-      }
+      succeededRepos++;
+    } catch (error) {
+      if (error instanceof RateLimited) throw error;
+      lastRepoError = error;
     }
   }
+  if (succeededRepos === 0 && lastRepoError) throw lastRepoError;
   rows.sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || '') || b.jobId - a.jobId);
-  return { jobs: rows.slice(0, MAX_ROWS), limited: limited || rows.length > MAX_ROWS, runsScanned };
+  return {
+    jobs: rows.slice(0, MAX_ROWS),
+    limited: limited || rows.length > MAX_ROWS,
+    runsScanned,
+    partialError: lastRepoError ? safeErrorReason(lastRepoError) : null
+  };
 }
 
-export function createGithubMonitor({ config, client = config && createGithubClient(config), now = Date.now,
-  intervalMs = config?.token ? 300000 : 1800000, initialStatus = config ? 'waiting' : 'disabled' } = {}) {
-  let state = { status: initialStatus, jobs: [], limited: false, runsScanned: 0, observedAt: null };
-  let timer, pending, stopped = false;
+export function createGithubMonitor({ config, client = config && createGithubClient(config), cacheDir = null, now = Date.now,
+  intervalMs = config?.token ? 300000 : 1800000, retryMs = 60000, minRefreshIntervalMs = 30000,
+  initialStatus = config ? 'waiting' : 'disabled' } = {}) {
+  const cached = loadGithubSnapshot(cacheDir, config);
+  let state = {
+    status: initialStatus,
+    jobs: cached?.jobs || [],
+    limited: cached?.limited || false,
+    runsScanned: cached?.runsScanned || 0,
+    observedAt: cached?.observedAt || null,
+    lastError: null
+  };
+  let timer, retryTimer, pending, stopped = false, nextManualRefreshAt = 0;
   const completedRunCache = new Map();
+  function scheduleRetry() {
+    if (stopped || !retryMs || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!stopped) void poll();
+    }, retryMs);
+    retryTimer.unref();
+  }
   function poll() {
     if (!config || stopped) return Promise.resolve();
     if (!pending) pending = (async () => {
       try {
         const report = await collectGithubJobs(config, client, completedRunCache);
-        state = { ...report, status: 'ok', observedAt: new Date(now()).toISOString() };
+        clearTimeout(retryTimer);
+        retryTimer = null;
+        state = {
+          jobs: report.jobs,
+          limited: report.limited,
+          runsScanned: report.runsScanned,
+          status: report.partialError ? 'unavailable' : 'ok',
+          observedAt: new Date(now()).toISOString(),
+          lastError: report.partialError || null
+        };
+        saveGithubSnapshot(cacheDir, state);
       } catch (error) {
-        state = { ...state, status: error instanceof RateLimited ? 'rate-limited' : 'unavailable' };
+        const rateLimited = error instanceof RateLimited;
+        state = { ...state, status: rateLimited ? 'rate-limited' : 'unavailable', lastError: safeErrorReason(error) };
+        if (!rateLimited) scheduleRetry();
       }
     })().finally(() => { pending = null; });
     return pending;
   }
+  function refresh() {
+    if (!config || stopped) return Promise.resolve();
+    if (pending) return pending;
+    if (client?.blockedUntil?.() > now()) return Promise.resolve();
+    if (now() < nextManualRefreshAt) return Promise.resolve();
+    nextManualRefreshAt = now() + minRefreshIntervalMs;
+    return poll();
+  }
   return {
     poll,
+    refresh,
     start() {
       if (!config || stopped || timer) return;
       void poll();
@@ -237,6 +349,6 @@ export function createGithubMonitor({ config, client = config && createGithubCli
     },
     report() { return { ...state, nextAllowedAt: client?.blockedUntil?.() > now() ? new Date(client.blockedUntil()).toISOString() : null,
       intervalSeconds: intervalMs / 1000, configured: !!config }; },
-    async stop() { stopped = true; clearInterval(timer); await pending; }
+    async stop() { stopped = true; clearInterval(timer); clearTimeout(retryTimer); await pending; }
   };
 }
