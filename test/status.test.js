@@ -3,16 +3,23 @@ import assert from 'node:assert/strict';
 import { classifyRunners, parsePs, parseSystemdList, parseSystemdService } from '../src/status.js';
 
 const service = (name, state, pid) => ({name:'actions.runner.Spaz-Industries.'+name, state, detail:'', pid});
-const proc = (pid, ppid, name) => ({pid, ppid, name});
+const proc = (pid, ppid, name, startedAt) => startedAt ? ({pid, ppid, name, startedAt}) : ({pid, ppid, name});
 test('two Windows services remain independently attributed', () => {
   const rows=classifyRunners([service('Vyper-Build','Running',100),service('Vyper-Build-2','Running',200)],[
-    proc(100,1,'RunnerService.exe'),proc(105,100,'Runner.Listener.exe'),proc(106,105,'Runner.Worker.exe'),
-    proc(200,1,'RunnerService.exe'),proc(205,200,'Runner.Listener.exe')]);
+    proc(100,1,'RunnerService.exe','2026-12-30T00:00:00.000Z'),
+    proc(105,100,'Runner.Listener.exe','2026-12-30T00:00:05.000Z'),
+    proc(106,105,'Runner.Worker.exe','2026-12-30T01:00:00.000Z'),
+    proc(200,1,'RunnerService.exe','2026-12-30T00:10:00.000Z'),
+    proc(205,200,'Runner.Listener.exe','2026-12-30T00:10:02.000Z')]);
   assert.equal(rows[0].name,'Vyper-Build');
   assert.equal(rows[0].status,'busy');
   assert.deepEqual(rows[0].workerPids,[106]);
+  assert.equal(rows[0].listenerStartedAt,'2026-12-30T00:00:05.000Z');
+  assert.equal(rows[0].workerStartedAt,'2026-12-30T01:00:00.000Z');
   assert.equal(rows[1].status,'listening');
   assert.deepEqual(rows[1].workerPids,[]);
+  assert.equal(rows[1].listenerStartedAt,'2026-12-30T00:10:02.000Z');
+  assert.equal(rows[1].workerStartedAt,null);
 });
 test('Linux parent tree traverses intermediate service processes',()=>{
   const rows=classifyRunners([service('vyper-ubuntu-build.service','active',10)],[

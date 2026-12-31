@@ -72,3 +72,52 @@ test('dashboard refreshes the running version independently of runner status', a
   assert.equal(stamp.textContent, 'Build version unavailable');
   assert.equal(stamp.title, '');
 });
+
+test('local runners table renders start timestamps and live ticking durations for listener and worker', async () => {
+  const script = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const nodes = new Map();
+  const makeNode = (tag = '') => ({
+    tag, children: [],
+    addEventListener(name, handler) { this[name] = handler; },
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; }
+  });
+  const getElementById = id => {
+    if (!nodes.has(id)) nodes.set(id, makeNode(id));
+    return nodes.get(id);
+  };
+  let now = Date.parse('2026-12-30T12:05:30Z');
+  const intervals = [];
+  const statusPayload = {
+    hostname: 'build-vm', platform: 'Windows', logicalCpus: 8, uptimeSeconds: 3600,
+    memory: { total: 16e9, used: 4e9 }, observedAt: '2026-12-30T12:05:30Z', warnings: [],
+    runners: [{
+      id: 'actions.runner.Spaz-Industries.Win', name: 'Win', service: 'actions.runner.Spaz-Industries.Win',
+      state: 'Running', detail: 'Auto', status: 'busy', listenerPids: [105], workerPids: [106],
+      listenerStartedAt: '2026-12-30T10:00:00Z', workerStartedAt: '2026-12-30T12:04:00Z'
+    }]
+  };
+  class FakeDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  runInNewContext(script, {
+    document: { getElementById, createElement: makeNode },
+    Date: FakeDate,
+    setInterval(fn, ms) { intervals.push([fn, ms]); },
+    AbortSignal,
+    fetch: async url => ({ ok: true, json: async () => url === '/healthz' ? { version: '1.5.0', commit } : statusPayload })
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const row = getElementById('rows').children[0];
+  assert.equal(row.children.length, 7);
+  assert.match(row.children[3].children[1].textContent, /^Job: /);
+  assert.equal(row.children[4].children[0].textContent, '2h 5m 30s');
+  assert.equal(row.children[4].children[1].textContent, 'Job: 1m 30s');
+  now += 5000;
+  const ticker = intervals.find(([, ms]) => ms === 1000);
+  assert.ok(ticker);
+  ticker[0]();
+  assert.equal(row.children[4].children[0].textContent, '2h 5m 35s');
+  assert.equal(row.children[4].children[1].textContent, 'Job: 1m 35s');
+});

@@ -179,8 +179,9 @@ actual values.
 - Windows services matching `actions.runner.*`, discovered using Windows
   PowerShell / CIM. Linux systemd units matching `actions.runner.*.service`, including
   stopped units, discovered using `systemctl`.
-- Listener and worker process IDs, linked to their own service by process ancestry.
-  This lets independent runners on the same VM show separate states.
+- Listener and worker process IDs, linked to their own service by process ancestry,
+  with start timestamps and live elapsed duration timers for both runner uptime and
+  active worker executions. This lets independent runners on the same VM show separate states.
 - Unmanaged `Runner.Listener` processes are displayed separately by PID when no
   matching service can be found. A stopped manually launched runner cannot be detected.
 - Hostname, operating system, logical CPUs, uptime, and used/total memory.
@@ -218,11 +219,12 @@ the same worker. Missing or ambiguous attribution is not guessed; incomplete
 process discovery does not mark an execution as exited.
 
 The dashboard's **Job history** panel shows active and exited worker observations,
-collection health, the last complete observation, and paginated execution history.
-Search by runner name/identity, worker PID or local execution ID; select a state
-to filter across the entire stored archive. Open Details for a snapshot of the
-selected execution's timestamps and identity. The filters are applied server-side
-and do not require loading all records into the browser.
+collection health, the last complete observation, start date/time and duration,
+and paginated execution history. Search by runner name/identity, worker PID or
+local execution ID; select a state to filter across the entire stored archive.
+Open Details for a snapshot of the selected execution's exact timestamps,
+duration, and identity. The filters are applied server-side and do not require
+loading all records into the browser.
 
 The read-only endpoint **GET /api/jobs?limit=100&offset=0** returns recent
 execution records (maximum 200 per request), collection health/timestamps, total
@@ -258,89 +260,7 @@ installation must be upgraded. Existing supervisors already pass the
 release commit and launch from a versioned directory, so the new collector
 can locate its persistent data directory without reinstalling the supervisor.
 
-## Local runner diagnostics (Phase 3)
-
-The **Runner diagnostics** panel automatically archives supported local runner
-and worker diagnostic events. Open a file to search event text, page through
-results and download its archived contents. Job details link to the same runner's
-diagnostics; the link does **not** assert that a diagnostic file belongs to the
-selected execution. Local diagnostic files are not workflow console logs and
-do not establish an authoritative GitHub job conclusion.
-
-The collector independently polls every five seconds using installation paths of
-unambiguously attributed local Runner.Listener processes (Linux executable link
-or Windows CIM executable path). It only reads regular, single-link
-`_diag/Runner_YYYYMMDD-HHMMSS-utc.log` and
-`_diag/Worker_YYYYMMDD-HHMMSS-utc.log` files. It refuses symlink/junction
-paths whose real path differs, skips credential/configuration files, and does
-not accept arbitrary HTTP paths. Stopped or inaccessible runner installations,
-ambiguous attribution, unrecognized formats, and files that disappeared before
-collection can be missing. Collection health identifies incomplete discovery.
-
-Default archival mode retains recognized timestamps, severity and normalized
-event categories only; arbitrary message text and continuation lines are not
-retained. Credential-like messages are replaced by omission markers. A trusted
-local administrator may opt in to **redacted details** by setting
-`DASHBOARD_DIAGNOSTIC_DETAILS=1` in the dashboard process environment before
-restart. Recognizable credential-like messages, URLs, quoted values and long
-token-like strings are omitted, but no redaction system can guarantee removal
-of all unknown secrets. Keep this mode local and private. Toggling back to
-default hides detailed archives rather than exposing them in summary mode.
-Files and search results are rendered as text, not HTML.
-
-The separate `diagnostics.sqlite` archive lives under the same stable private
-data directory as `jobs.sqlite`. No migration or supervisor reinstall is
-required for default mode. Collection is incremental, with durable source
-cursors. It reads at most sixteen 64 KiB chunks per poll and archives at most
-2 MiB of sanitized text per source file; a capped or truncated source is
-marked limited. Long lines without a newline may be skipped. The archive
-retains up to 4,096 recent source records, evicting older records when newer
-ones arrive. Expired records are removed and quota victims retired rather than
-continually imported again. Restarting does not
-reconstruct unavailable files or unobserved output.
-
-- `DASHBOARD_LOG_RETENTION_DAYS`: 365 by default (1–3650).
-- `DASHBOARD_LOG_MAX_BYTES`: 5,000,000,000 by default (1 MiB–5 GB).
-  SQLite page-count limits constrain new database growth; a 75% text budget
-  reserves space for overhead. SQLite may retain freed pages for reuse, and
-  its temporary rollback journal requires additional disk headroom. Reducing
-  the limit does not shrink an existing database automatically.
-- Local read-only endpoints: `GET /api/logs` (optional runner, limit and offset),
-  `GET /api/logs/<opaque-id>` (optional q, limit and offset), and
-  `GET /api/logs/<opaque-id>/download`. No source filesystem path is returned.
-
-Optional GitHub-confirmed workflow metadata and completed console analysis are described below. Local runner archives still cannot establish exact worker-to-GitHub-job association. Verify that the collector has
-read access under each existing unprivileged supervisor account; do not grant
-administrator/root privileges to the dashboard or widen ACLs indiscriminately.
-
-## Intelligent diagnostics (Phase 4A)
-
-The **Diagnostic findings** panel classifies explicit local error signatures
-(storage exhaustion, memory allocation, permissions, DNS, connection failures,
-runner session conflicts, dependency conflicts, reported test failures, nonzero exit codes, and release-tag mismatch when present). Each finding
-shows a fixed safe explanation, suggested next action, runner, event count,
-number of source files, last recorded timestamp and an evidence link. Events
-are grouped by runner and finding type, not by job. The latest host observation
-also highlights memory usage of 90% or more and stopped/attention services.
-An observed signal is not proof of the ultimate cause or of a GitHub job failure.
-
-The dashboard classifies recognized warning/error messages at collection time,
-after the sensitive-message check, storing a fixed signature instead of the
-message (including in opt-in detail mode). No raw message values are added to
-safe archives. Previously archived generic error summaries remain unclassified;
-expired or discarded details cannot be recovered. The report is read-only,
-covers at most the 12 most recently modified archived files (up to 2 MiB each),
-and lists at most 30 archive findings. Limited captures and collection status
-are shown; historical findings do not imply ongoing failures. No findings does
-not imply successful jobs or a healthy VM. The panel refreshes every 15 seconds
-when auto-refresh is enabled; Analyze refreshes it on demand.
-
-Local endpoint: `GET /api/diagnostics`. It returns fixed diagnostic explanations,
-counts, opaque source IDs, coverage metadata and the latest host observations.
-Recommendations are advisory only; no scripts, restarts, cleanup, or deployment
-actions are executed by the diagnostic engine. Optional workflow console analysis and authoritative GitHub job outcomes are described below; longitudinal performance trends remain later work.
-
-## Optional GitHub workflow enrichment (Phase 4B)
+## Optional GitHub workflow enrichment
 
 The local dashboard still works without network access or credentials. To see
 authoritative GitHub workflow/job/step status, conclusions, run ID and current
@@ -409,23 +329,12 @@ honored; a failed query retains the last successful snapshot in memory.
 Queued jobs with no assigned runner ID and jobs not present in the sample
 are not shown. The local worker history remains independent and persistent.
 
-Select a GitHub job's Details to inspect its steps, then **Analyze completed
-log** to retrieve at most the first 2 MiB of its completed console output.
-The dashboard follows only recognized HTTPS signed-log destinations without
-sending the API token. It displays fixed error signatures, confidence and
-recommendations, not raw log lines. Unannotated signatures can be echoed
-commands and are explicitly marked for investigation. Open the exact job in
-GitHub for full console evidence. The 30 most recently analyzed results are
-cached in memory; the remote metadata and safe console findings are not a
-durable GitHub log archive and are lost on restart. Logs unavailable due to
-retention or permissions remain unavailable. No actions are taken against
-GitHub or the runner.
+Select a GitHub job's Details to inspect its job duration, per-step durations,
+and step conclusions, or open the exact job directly in GitHub for full console
+output. No actions are taken against GitHub or the runner.
 
-Read-only endpoints: `GET /api/github/jobs` and
-`GET /api/github/diagnose?job=ENCODED_JOB_KEY` (only known, completed mapped
-jobs from the cached snapshot and only one analysis at a time, with cooldown).
-The API does not expose the configured token, source paths, signed URLs or
-raw console bytes. No workflow or deployment changes are required.
+Read-only endpoint: `GET /api/github/jobs`. The API does not expose the
+configured token or source paths. No workflow or deployment changes are required.
 
 ## Utilization & trends
 
@@ -469,8 +378,6 @@ require verification on the runner VMs.
 src/status.js      OS-specific service discovery and pure runner classification
 src/server.js      Local HTTP server and cached read-only status/job endpoints
 src/jobs.js        Background worker execution collector and SQLite storage
-src/logs.js        Bounded local diagnostics collection, sanitization and archive
-src/diagnostics.js Rule-based safe findings, evidence aggregation and host checks
 src/github.js      Optional, bounded GitHub read-only enrichment
 src/trends.js      Local utilization, duration and optional GitHub outcome trends
 public/            HTML, CSS, JavaScript dashboard (no external resources)
@@ -590,9 +497,9 @@ npm run verify
 ```
 
 This checks `/healthz` (matching `active.json` when bootstrapped), `/api/status`,
-`/api/jobs`, `/api/logs`, `/api/diagnostics`, `/api/github/jobs`,
-`/api/trends?window=7d`, `/`, security headers (`CSP`, `no-store`, `nosniff`,
-`no-referrer`), and read-only method enforcement (`POST /api/status` → `405`).
+`/api/jobs`, `/api/github/jobs`, `/api/trends?window=7d`, `/`, security headers
+(`CSP`, `no-store`, `nosniff`, `no-referrer`), and read-only method enforcement
+(`POST /api/status` → `405`).
 
 ### Persistent data layout & upgrade/rollback safety
 
@@ -602,7 +509,7 @@ directories (`<deployRoot>/releases/vX.Y.Z-<commit>`):
 - **Windows:** `C:\ProgramData\GitHubRunnerDashboard\data\`
 - **Ubuntu:** `/opt/github-runner-dashboard/data/`
 
-Files stored there (`jobs.sqlite`, `diagnostics.sqlite`, and optional `github.json`)
+Files stored there (`jobs.sqlite` and optional `github.json`)
 are untouched by upgrades, restarts, and rollbacks. Back up this directory
 before major OS maintenance if long-term history retention is required.
 

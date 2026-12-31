@@ -1,8 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import os from 'node:os';
-import path from 'node:path';
-import { readlink } from 'node:fs/promises';
 
 const exec = promisify(execFile);
 const options = { timeout: 5000, maxBuffer: 4 * 1024 * 1024, windowsHide: true };
@@ -56,6 +54,24 @@ function runnerName(service) {
   return separator >= 0 ? name.slice(separator + 1) : name;
 }
 
+function validStartedAt(value) {
+  if (typeof value !== 'string' || !value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+function earliestStartedAt(processes) {
+  let earliest = null;
+  let earliestMs = Infinity;
+  for (const process of processes) {
+    const iso = validStartedAt(process?.startedAt);
+    if (!iso) continue;
+    const ms = Date.parse(iso);
+    if (ms < earliestMs) { earliestMs = ms; earliest = iso; }
+  }
+  return earliest;
+}
+
 export function classifyRunners(services, processes, processAvailable = true) {
   const byPid = new Map(processes.map(process => [process.pid, process]));
   const listeners = processes.filter(process => isRunnerProcess(process, 'listener'));
@@ -75,9 +91,13 @@ export function classifyRunners(services, processes, processAvailable = true) {
       else if (localListeners.length) status = 'listening';
       else status = 'starting';
     } else if (['start pending', 'activating', 'continue pending'].includes(state)) status = 'starting';
+    const serviceProc = service.pid ? byPid.get(service.pid) : null;
+    const listenerStartedAt = earliestStartedAt(localListeners) ?? validStartedAt(serviceProc?.startedAt);
+    const workerStartedAt = earliestStartedAt(localWorkers);
     return { id: service.name, name: runnerName(service.name), service: service.name,
       state: service.state, detail: service.detail, servicePid: service.pid || null,
-      listenerPids: localListeners.map(p => p.pid), workerPids: localWorkers.map(p => p.pid), status };
+      listenerPids: localListeners.map(p => p.pid), workerPids: localWorkers.map(p => p.pid),
+      listenerStartedAt, workerStartedAt, status };
   });
   // A manually launched runner is not necessarily installed as a service.
   for (const listener of listeners.filter(process => !matched.has(process.pid))) {
@@ -85,6 +105,7 @@ export function classifyRunners(services, processes, processAvailable = true) {
     runners.push({ id: 'listener-' + listener.pid, name: 'Manual listener ' + listener.pid,
       service: null, state: 'process only', detail: 'No matching runner service',
       servicePid: null, listenerPids: [listener.pid], workerPids: active.map(p => p.pid),
+      listenerStartedAt: validStartedAt(listener.startedAt), workerStartedAt: earliestStartedAt(active),
       status: active.length ? 'busy' : 'listening' });
   }
   return runners.sort((a, b) => a.name.localeCompare(b.name));
@@ -121,9 +142,6 @@ async function linuxSnapshot() {
   const processAvailable = result[2].status === 'fulfilled';
   if (!processAvailable) warnings.push('Process discovery unavailable; active job state is unknown.');
   const processes = processAvailable ? parsePs(result[2].value.stdout) : [];
-  await Promise.all(processes.filter(p => isRunnerProcess(p, 'listener')).slice(0, 64).map(async p => {
-    try { p.executable = await readlink('/proc/' + p.pid + '/exe'); } catch { /* unavailable */ }
-  }));
   return { services, processes, processAvailable, warnings };
 }
 
@@ -132,7 +150,7 @@ const powershell = [
   '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
   '$services = @(); $processes = @(); $warnings = @(); $processAvailable = $true',
   'try { $services = @(Get-CimInstance Win32_Service -Filter "Name LIKE \'actions.runner.%\'" | ForEach-Object { @{ name = $_.Name; state = $_.State; detail = $_.StartMode; pid = [int]$_.ProcessId } }) } catch { $warnings += "Windows service query failed." }',
-  'try { $processes = @(Get-CimInstance Win32_Process | ForEach-Object { @{ name = $_.Name; pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; executable = $(if ($_.Name -eq \'Runner.Listener.exe\') { $_.ExecutablePath } else { $null }); startedAt = $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString("o") } else { $null }) } }) } catch { $warnings += "Windows process query failed."; $processAvailable = $false }',
+  'try { $processes = @(Get-CimInstance Win32_Process | ForEach-Object { @{ name = $_.Name; pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; startedAt = $(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString("o") } else { $null }) } }) } catch { $warnings += "Windows process query failed."; $processAvailable = $false }',
   '@{ services = $services; processes = $processes; warnings = $warnings; processAvailable = $processAvailable } | ConvertTo-Json -Depth 4 -Compress'
 ].join('; ');
 
@@ -148,42 +166,16 @@ async function windowsSnapshot() {
   }
 }
 
-export function diagnosticRoots(processes, runners, platform = process.platform) {
-  const paths = platform === 'win32' ? path.win32 : path.posix;
-  const candidates = new Map();
-  for (const listener of processes.filter(p => isRunnerProcess(p, 'listener'))) {
-    if (typeof listener.executable !== 'string' || !paths.isAbsolute(listener.executable) ||
-        !/^Runner\.Listener(?:\.exe)?$/i.test(paths.basename(listener.executable))) continue;
-    const bin = paths.dirname(listener.executable);
-    if (!/^bin(?:\.[0-9]+(?:\.[0-9]+)*)?$/i.test(paths.basename(bin))) continue;
-    const root = paths.dirname(bin);
-    const key = platform === 'win32' ? root.toLowerCase() : root;
-    const matches = runners.filter(r => r.listenerPids.includes(listener.pid));
-    const group = candidates.get(key) || { root, matches: new Map(), ambiguous: false };
-    if (matches.length !== 1) group.ambiguous = true;
-    for (const runner of matches) group.matches.set(runner.id, runner);
-    candidates.set(key, group);
-  }
-  return [...candidates.values()].filter(g => !g.ambiguous && g.matches.size === 1)
-    .map(g => {
-      const runner = [...g.matches.values()][0];
-      return { root: g.root, runnerId: runner.id, runnerName: runner.name };
-    }).slice(0, 64);
-}
-
 export async function snapshot(platform = process.platform) {
   const local = platform === 'win32' ? await windowsSnapshot()
     : platform === 'linux' ? await linuxSnapshot()
     : { services: [], processes: [], processAvailable: false, warnings: ['Only Windows and Linux are supported.'] };
   const total = os.totalmem();
   const runners = classifyRunners(local.services, local.processes, local.processAvailable);
-  const value = { hostname: os.hostname(), platform: platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : platform,
+  return { hostname: os.hostname(), platform: platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : platform,
     uptimeSeconds: os.uptime(), memory: { total, used: total - os.freemem() }, logicalCpus: os.cpus().length,
     observedAt: new Date().toISOString(), warnings: local.warnings,
     runners, jobObservation: observeWorkers(local.processes, runners, local.processAvailable) };
-  // Installation paths are internal to collection, not exposed by /api/status.
-  Object.defineProperty(value, 'diagnosticRoots', { value: diagnosticRoots(local.processes, runners, platform) });
-  return value;
 }
 
 // Do not assign an ambiguous worker to either runner. Still retain its PID in

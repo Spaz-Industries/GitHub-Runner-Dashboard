@@ -117,7 +117,7 @@ test('buildTrendsReport aggregates optional GitHub outcomes per repository and r
 
 test('trends HTTP route is read-only, validates query parameters and serves trends.js', async () => {
   const jobs = { range: () => ({ collection: { status: 'ok', lastPollAt: null, lastSuccessfulPollAt: null }, jobs: [], truncated: false }) };
-  const server = createServer(async () => ({}), jobs, null, null);
+  const server = createServer(async () => ({}), jobs, null);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   try {
