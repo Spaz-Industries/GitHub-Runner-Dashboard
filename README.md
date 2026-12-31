@@ -218,13 +218,7 @@ independently. Repeated observations and dashboard restarts do not duplicate
 the same worker. Missing or ambiguous attribution is not guessed; incomplete
 process discovery does not mark an execution as exited.
 
-The dashboard's **Job history** panel shows active and exited worker observations,
-collection health, the last complete observation, start date/time and duration,
-and paginated execution history. Search by runner name/identity, worker PID or
-local execution ID; select a state to filter across the entire stored archive.
-Open Details for a snapshot of the selected execution's exact timestamps,
-duration, and identity. The filters are applied server-side and do not require
-loading all records into the browser.
+The background worker execution archive (`jobs.sqlite`) feeds the **Utilization & trends** panel and the read-only `GET /api/jobs` endpoint.
 
 The read-only endpoint **GET /api/jobs?limit=100&offset=0** returns recent
 execution records (maximum 200 per request), collection health/timestamps, total

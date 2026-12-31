@@ -13,7 +13,6 @@ const assets = {
   '/format.js': ['format.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/github.js': ['github.js', 'text/javascript; charset=utf-8'],
-  '/jobs.js': ['jobs.js', 'text/javascript; charset=utf-8'],
   '/trends.js': ['trends.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };

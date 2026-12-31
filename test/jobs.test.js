@@ -149,7 +149,7 @@ test('filter HTTP inputs are validated and forwarded to history', async () => {
     assert.deepEqual(data.filters, { limit: 25, offset: 50, q: 'North%', state: 'worker_exited' });
     assert.equal((await fetch(url + '?state=success')).status, 400);
     assert.equal((await fetch(url + '?q=' + 'a'.repeat(201))).status, 400);
-    assert.equal((await fetch(root + '/jobs.js')).status, 200);
-    assert.match(await (await fetch(root)).text(), /id="jobs-filter"/);
+    assert.equal((await fetch(root + '/jobs.js')).status, 404);
+    assert.doesNotMatch(await (await fetch(root)).text(), /id="jobs-filter"/);
   } finally { server.close(); await once(server, 'close'); }
 });

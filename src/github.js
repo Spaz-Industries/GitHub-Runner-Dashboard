@@ -223,6 +223,7 @@ function projectJob(repository, run, job, mapping) {
 export async function collectGithubJobs(config, client, completedRunCache = null) {
   const rows = [];
   let limited = false, runsScanned = 0, succeededRepos = 0, lastRepoError = null;
+  const repoErrors = [];
   for (const { repository, runners } of config.repositories) {
     try {
       const root = '/repos/' + repository + '/actions/runs';
@@ -273,20 +274,24 @@ export async function collectGithubJobs(config, client, completedRunCache = null
     } catch (error) {
       if (error instanceof RateLimited) throw error;
       lastRepoError = error;
+      repoErrors.push(repository + ': ' + safeErrorReason(error));
     }
   }
-  if (succeededRepos === 0 && lastRepoError) throw lastRepoError;
+  if (succeededRepos === 0 && lastRepoError) {
+    lastRepoError.safeReason = repoErrors.join(', ');
+    throw lastRepoError;
+  }
   rows.sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || '') || b.jobId - a.jobId);
   return {
     jobs: rows.slice(0, MAX_ROWS),
     limited: limited || rows.length > MAX_ROWS,
     runsScanned,
-    partialError: lastRepoError ? safeErrorReason(lastRepoError) : null
+    partialError: repoErrors.length ? repoErrors.join(', ') : null
   };
 }
 
 export function createGithubMonitor({ config, client = config && createGithubClient(config), cacheDir = null, now = Date.now,
-  intervalMs = config?.token ? 300000 : 1800000, retryMs = 60000, minRefreshIntervalMs = 30000,
+  intervalMs = config?.token ? 300000 : 1800000, retryMs = 60000, activePollMs = 60000, minRefreshIntervalMs = 30000,
   initialStatus = config ? 'waiting' : 'disabled' } = {}) {
   const cached = loadGithubSnapshot(cacheDir, config);
   let state = {
@@ -299,12 +304,13 @@ export function createGithubMonitor({ config, client = config && createGithubCli
   };
   let timer, retryTimer, pending, stopped = false, nextManualRefreshAt = 0;
   const completedRunCache = new Map();
-  function scheduleRetry() {
-    if (stopped || !retryMs || retryTimer) return;
+  function scheduleFollowUp(delayMs) {
+    if (stopped || !delayMs || delayMs >= intervalMs || retryTimer) return;
+    if (client?.blockedUntil?.() > now()) return;
     retryTimer = setTimeout(() => {
       retryTimer = null;
       if (!stopped) void poll();
-    }, retryMs);
+    }, delayMs);
     retryTimer.unref();
   }
   function poll() {
@@ -318,15 +324,22 @@ export function createGithubMonitor({ config, client = config && createGithubCli
           jobs: report.jobs,
           limited: report.limited,
           runsScanned: report.runsScanned,
-          status: report.partialError ? 'unavailable' : 'ok',
+          status: report.partialError ? 'partial' : 'ok',
           observedAt: new Date(now()).toISOString(),
           lastError: report.partialError || null
         };
         saveGithubSnapshot(cacheDir, state);
+        if (state.jobs.some(job => job.status !== 'completed')) {
+          scheduleFollowUp(activePollMs);
+        }
       } catch (error) {
         const rateLimited = error instanceof RateLimited;
-        state = { ...state, status: rateLimited ? 'rate-limited' : 'unavailable', lastError: safeErrorReason(error) };
-        if (!rateLimited) scheduleRetry();
+        state = {
+          ...state,
+          status: rateLimited ? 'rate-limited' : 'unavailable',
+          lastError: error?.safeReason || safeErrorReason(error)
+        };
+        if (!rateLimited) scheduleFollowUp(retryMs);
       }
     })().finally(() => { pending = null; });
     return pending;
