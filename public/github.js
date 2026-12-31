@@ -76,17 +76,18 @@
     tr.append(label, node('td', job.localRunnerId), outcome, node('td', time(job.startedAt), 'nowrap'), durCell, action);
     return tr;
   }
-  async function refresh() {
+  async function refresh(force = false) {
     if (pending) return;
     pending = true;
     try {
-      const response = await fetch('/api/github/jobs', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      const url = force ? '/api/github/jobs?refresh=1' : '/api/github/jobs';
+      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw Error('Unavailable');
       const data = await response.json();
       const descriptions = { disabled: 'Not configured. Local monitoring remains active. See README for optional configuration.',
         'configuration-error': 'Configuration invalid. Check the private github.json file and restart.',
         waiting: 'Waiting for the initial GitHub observation.',
-        unavailable: 'GitHub query unavailable; any displayed metadata is from the last successful poll.',
+        unavailable: 'GitHub query unavailable' + (data.lastError ? ' (' + data.lastError + ')' : '') + '; any displayed metadata is from the last successful poll.',
         'rate-limited': 'GitHub rate limit reached; displaying the last successful poll.',
         ok: 'GitHub metadata received.' };
       $('github-status').textContent = (descriptions[data.status] || 'Unknown') +
@@ -107,10 +108,10 @@
   }
   $('github-close').addEventListener('click', () => { detailTimers = []; $('github-detail').close(); });
   $('github-detail').addEventListener('close', () => { detailTimers = []; });
-  $('github-refresh').addEventListener('click', refresh);
-  $('refresh').addEventListener('click', refresh);
-  $('auto').addEventListener('change', () => { if ($('auto').checked) void refresh(); });
-  setInterval(() => { if ($('auto').checked) void refresh(); }, 15000);
+  $('github-refresh').addEventListener('click', () => void refresh(true));
+  $('refresh').addEventListener('click', () => void refresh(false));
+  $('auto').addEventListener('change', () => { if ($('auto').checked) void refresh(false); });
+  setInterval(() => { if ($('auto').checked) void refresh(false); }, 15000);
   setInterval(tickTimers, 1000);
-  void refresh();
+  void refresh(false);
 })();

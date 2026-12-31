@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 const version = createRequire(import.meta.url)('../package.json').version;
 import { snapshot } from './status.js';
-import { createJobCollector, jobPage } from './jobs.js';
+import { createJobCollector, jobDataDir, jobPage } from './jobs.js';
 import { loadGithubConfig, createGithubMonitor } from './github.js';
 import { buildTrendsReport } from './trends.js';
 
@@ -77,6 +77,11 @@ export function createServer(getSnapshot = snapshot, jobs = null, github = null)
         }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(report));
       } else if (github && route === '/api/github/jobs') {
+        const query = new URL(req.url, 'http://127.0.0.1').searchParams;
+        if (query.get('refresh') === '1') {
+          if (req.headers['sec-fetch-site'] === 'cross-site') { res.writeHead(403).end(); return; }
+          await github.refresh?.();
+        }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(github.report()));
       } else if (Object.hasOwn(assets, route)) {
         const [filename, type] = assets[route];
@@ -99,7 +104,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   let config, initialStatus;
   try { config = await loadGithubConfig(); }
   catch { initialStatus = 'configuration-error'; console.warn('Optional GitHub monitoring configuration invalid; local monitoring remains available.'); }
-  const github = createGithubMonitor({ config, initialStatus });
+  const github = createGithubMonitor({ config, cacheDir: jobDataDir(), initialStatus });
   const server = createServer(getStatus, jobs, github);
   server.on('close', () => { void Promise.all([jobs.stop(), github.stop()]); });
   server.on('error', error => { console.error('Dashboard could not start:', error.message); process.exitCode = 1; });

@@ -134,3 +134,61 @@ test('monitor caches jobs for completed runs across polls while still refreshing
   assert.equal(monitor.report().jobs.length, 2);
   await monitor.stop();
 });
+
+test('monitor persists last successful jobs across restarts, surfaces safe HTTP errors, and supports cooldown-protected refresh', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'github-cache-'));
+  try {
+    let now = 100000;
+    const goodClient = { json: async route => ({
+      value: route.includes('/attempts/') ? { jobs: [job(301, 6)] } : { workflow_runs: [run] }
+    }) };
+    const first = createGithubMonitor({ config, client: goodClient, cacheDir: dir, now: () => now });
+    await first.poll();
+    assert.equal(first.report().jobs.length, 1);
+    assert.equal(first.report().lastError, null);
+    await first.stop();
+
+    // Restart with a failing client (HTTP 403): persisted job must remain visible immediately and after failed poll
+    let calls = 0;
+    const failingClient = createGithubClient(config, {
+      now: () => now,
+      fetchImpl: async () => { calls++; return new Response('forbidden', { status: 403 }); }
+    });
+    const restarted = createGithubMonitor({ config, client: failingClient, cacheDir: dir, now: () => now, retryMs: 0, minRefreshIntervalMs: 30000 });
+    assert.equal(restarted.report().jobs.length, 1);
+    assert.equal(restarted.report().jobs[0].jobId, 301);
+    await restarted.poll();
+    assert.equal(restarted.report().status, 'unavailable');
+    assert.equal(restarted.report().lastError, 'HTTP 403');
+    assert.equal(restarted.report().jobs.length, 1);
+
+    // Refresh view triggers a retry respecting cooldown
+    await restarted.refresh();
+    assert.equal(calls, 2);
+    await restarted.refresh();
+    assert.equal(calls, 2);
+    now += 31000;
+    await restarted.refresh();
+    assert.equal(calls, 3);
+    await restarted.stop();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('GET /api/github/jobs?refresh=1 triggers refresh and rejects cross-site requests', async () => {
+  let refreshed = 0;
+  const github = {
+    report: () => ({ configured: true, status: 'ok', jobs: [], runsScanned: 0, limited: false, observedAt: null, lastError: null }),
+    refresh: async () => { refreshed++; }
+  };
+  const server = createServer(async () => ({}), null, github);
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  try {
+    assert.equal((await fetch(base + '/api/github/jobs')).status, 200);
+    assert.equal(refreshed, 0);
+    assert.equal((await fetch(base + '/api/github/jobs?refresh=1', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+    assert.equal(refreshed, 0);
+    assert.equal((await fetch(base + '/api/github/jobs?refresh=1')).status, 200);
+    assert.equal(refreshed, 1);
+  } finally { server.close(); await once(server, 'close'); }
+});
