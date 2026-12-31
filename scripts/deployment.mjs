@@ -111,16 +111,6 @@ export async function verifyReleaseEndpoints(release = null, port = 8787, { fetc
     const body = await res.json();
     return Array.isArray(body.jobs) && typeof body.collection === 'object';
   });
-  await check('logs', '/api/logs?limit=5&offset=0', async res => {
-    if (res.status !== 200) return false;
-    const body = await res.json();
-    return Array.isArray(body.logs);
-  });
-  await check('diagnostics', '/api/diagnostics', async res => {
-    if (res.status !== 200) return false;
-    const body = await res.json();
-    return Array.isArray(body.findings) && Array.isArray(body.host);
-  });
   await check('github', '/api/github/jobs', async res => {
     if (res.status !== 200) return false;
     const body = await res.json();

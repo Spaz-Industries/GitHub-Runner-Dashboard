@@ -18,6 +18,24 @@
     const date = new Date(value);
     return Number.isFinite(date.getTime()) ? date.toLocaleString() : 'Unknown';
   }
+  function formatDuration(startIso, endIso, active) {
+    const startMs = Date.parse(startIso || '');
+    if (!Number.isFinite(startMs)) return '—';
+    const endMs = endIso ? Date.parse(endIso) : (active ? Date.now() : NaN);
+    if (!Number.isFinite(endMs)) return '—';
+    const total = Math.max(0, Math.floor((endMs - startMs) / 1000));
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    if (days > 0) return days + 'd ' + hours + 'h ' + minutes + 'm';
+    if (hours > 0) return hours + 'h ' + minutes + 'm ' + seconds + 's';
+    if (minutes > 0) return minutes + 'm ' + seconds + 's';
+    return seconds + 's';
+  }
+  function jobDuration(job) {
+    return formatDuration(job.processStartedAt || job.firstSeenAt, job.exitObservedAt, job.state === 'observed_running');
+  }
   function statusLabel(job) { return labels[job.state] || 'Unknown'; }
   function detail(job) {
     $('job-detail-title').textContent = 'Execution #' + job.id;
@@ -25,16 +43,13 @@
       'Snapshot from the selected row. Refresh and reopen to check for new observations.';
     const fields = [
       ['Runner', job.runnerName], ['Runner identity', job.runnerId], ['Worker PID', job.pid],
-      ['Observed state', statusLabel(job)], ['Worker process created', time(job.processStartedAt)],
+      ['Observed state', statusLabel(job)], ['Duration', jobDuration(job)],
+      ['Worker process created', time(job.processStartedAt)],
       ['First seen', time(job.firstSeenAt)], ['Last seen', time(job.lastSeenAt)],
       ['Exit observed', time(job.exitObservedAt)], ['GitHub conclusion', 'Unknown']
     ];
     $('job-detail-fields').replaceChildren(...fields.flatMap(([name, value]) =>
       [node('dt', name), node('dd', value ?? 'Unknown')]));
-    $('job-runner-logs').onclick = () => {
-      $('job-detail').close();
-      document.dispatchEvent(new CustomEvent('runner-diagnostics', { detail: job.runnerId }));
-    };
     $('job-detail').showModal();
   }
   function row(job) {
@@ -50,8 +65,8 @@
     button.setAttribute('aria-label', 'Details for execution ' + job.id);
     button.addEventListener('click', () => detail(job));
     action.append(button);
-    tr.append(name, badge, node('td', job.pid, 'pid'), node('td', time(job.firstSeenAt)),
-      node('td', time(job.lastSeenAt)), node('td', time(job.exitObservedAt)), action);
+    tr.append(name, badge, node('td', job.pid, 'pid'), node('td', time(job.processStartedAt || job.firstSeenAt)),
+      node('td', jobDuration(job), 'pid'), action);
     return tr;
   }
   function renderCollection(collection, activeTotal) {

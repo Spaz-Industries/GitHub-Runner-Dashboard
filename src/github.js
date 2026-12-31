@@ -2,7 +2,6 @@ import { lstat, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { jobDataDir } from './jobs.js';
-import { workflowLogFindings } from './diagnostics.js';
 
 const API = 'https://api.github.com';
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -15,7 +14,6 @@ const MAX_RUNS = 5;
 const MAX_JOB_PAGES = 2;
 const JOB_PAGE = 50;
 const MAX_ROWS = 200;
-const MAX_LOG_CACHE = 30;
 const MAX_ETAG_CACHE = 64;
 const MAX_COMPLETED_RUN_CACHE = 64;
 
@@ -139,21 +137,7 @@ export function createGithubClient(config, { fetchImpl = fetch, now = Date.now }
     }
     return result;
   }
-  async function logs(repository, id) {
-    const response = await request('/repos/' + repository + '/actions/jobs/' + id + '/logs');
-    if (response.status !== 302) { await response.body?.cancel().catch(() => {}); throw Error('Workflow log unavailable'); }
-    const location = response.headers.get('location');
-    await response.body?.cancel().catch(() => {});
-    const url = new URL(location);
-    if (url.protocol !== 'https:' || url.username || url.password || url.port ||
-        !(/^[a-z0-9-]+\.blob\.core\.windows\.net$/i.test(url.hostname) ||
-        /^[a-z0-9.-]+\.actions\.githubusercontent\.com$/i.test(url.hostname))) throw Error('Unrecognized workflow log destination');
-    // Never forward the API Authorization header to the signed download URL.
-    const download = await fetchImpl(url.href, { redirect: 'error', signal: AbortSignal.timeout(20000) });
-    if (!download.ok) { await download.body?.cancel().catch(() => {}); throw Error('Workflow log unavailable'); }
-    return boundedBody(download);
-  }
-  return { json, logs, blockedUntil: () => blockedUntil };
+  return { json, blockedUntil: () => blockedUntil };
 }
 
 function projectJob(repository, run, job, mapping) {
@@ -230,8 +214,7 @@ export async function collectGithubJobs(config, client, completedRunCache = null
 export function createGithubMonitor({ config, client = config && createGithubClient(config), now = Date.now,
   intervalMs = config?.token ? 300000 : 1800000, initialStatus = config ? 'waiting' : 'disabled' } = {}) {
   let state = { status: initialStatus, jobs: [], limited: false, runsScanned: 0, observedAt: null };
-  let timer, pending, stopped = false, logPending, nextLogAt = 0;
-  const logCache = new Map();
+  let timer, pending, stopped = false;
   const completedRunCache = new Map();
   function poll() {
     if (!config || stopped) return Promise.resolve();
@@ -245,24 +228,6 @@ export function createGithubMonitor({ config, client = config && createGithubCli
     })().finally(() => { pending = null; });
     return pending;
   }
-  async function analyze(key) {
-    const job = state.jobs.find(x => x.key === key);
-    if (!job) return { status: 'not-found' };
-    if (job.status !== 'completed') return { status: 'not-completed' };
-    if (logCache.has(key)) return logCache.get(key);
-    if (logPending || now() < nextLogAt) return { status: 'busy' };
-    nextLogAt = now() + 10000;
-    logPending = true;
-    try {
-      const log = await client.logs(job.repository, job.jobId);
-      const result = { status: 'ok', ...workflowLogFindings(log.text, log.truncated), truncated: log.truncated };
-      if (logCache.size >= MAX_LOG_CACHE) logCache.delete(logCache.keys().next().value);
-      logCache.set(key, result);
-      return result;
-    } catch (error) {
-      return { status: error instanceof RateLimited ? 'rate-limited' : 'unavailable' };
-    } finally { logPending = false; }
-  }
   return {
     poll,
     start() {
@@ -272,7 +237,6 @@ export function createGithubMonitor({ config, client = config && createGithubCli
     },
     report() { return { ...state, nextAllowedAt: client?.blockedUntil?.() > now() ? new Date(client.blockedUntil()).toISOString() : null,
       intervalSeconds: intervalMs / 1000, configured: !!config }; },
-    analyze,
     async stop() { stopped = true; clearInterval(timer); await pending; }
   };
 }

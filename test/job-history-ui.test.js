@@ -63,6 +63,10 @@ test('history UI pages, filters globally, shows local details and collection hea
   assert.equal(ui.get('job-detail').open, true);
   assert.equal(ui.get('job-detail-title').textContent, 'Execution #5');
   assert.equal(ui.get('job-detail-fields').children.at(-1).textContent, 'Unknown');
+  const durationLabelIdx = ui.get('job-detail-fields').children.findIndex(n => n.textContent === 'Duration');
+  assert.ok(durationLabelIdx >= 0);
+  assert.equal(ui.get('job-detail-fields').children[durationLabelIdx + 1].textContent, '0s');
+  assert.equal(ui.get('jobs-rows').children[0].children[4].textContent, '0s');
   ui.get('job-detail-close').fire('click');
   assert.equal(ui.get('job-detail').open, false);
   ui.get('jobs-search').value = 'Runner 5';

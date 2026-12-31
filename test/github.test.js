@@ -5,7 +5,6 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseGithubConfig, loadGithubConfig, createGithubClient, collectGithubJobs, createGithubMonitor } from '../src/github.js';
-import { workflowLogFindings } from '../src/diagnostics.js';
 import { createServer } from '../src/server.js';
 
 const configuration = { repositories: [{ repository: 'Org/Repo', runners: [
@@ -54,25 +53,6 @@ test('recent runs use latest attempt and bounded job pagination; only exact conf
   assert.deepEqual(report.jobs[0].pullRequests, [3]);
 });
 
-test('API passes credentials only to GitHub and signed log requests never follow further redirects', async () => {
-  const calls = [];
-  const client = createGithubClient({ ...config, token: 'secret_TEST' }, { fetchImpl: async (url, options) => {
-    calls.push([url, options]);
-    return calls.length === 1 ? new Response(null, { status: 302, headers: { location: 'https://example.blob.core.windows.net/log?sig=secret' } })
-      : new Response('##[error]Tag must match package.json');
-  } });
-  const log = await client.logs('org/repo', 101);
-  assert.match(log.text, /Tag must match/);
-  assert.equal(calls[0][1].headers.Authorization, 'Bearer secret_TEST');
-  assert.equal(calls[0][1].redirect, 'manual');
-  assert.equal(calls[1][1].headers, undefined);
-  assert.equal(calls[1][1].redirect, 'error');
-  for (const location of ['http://example.blob.core.windows.net/log', 'https://example.invalid/log', 'https://user@example.blob.core.windows.net/log']) {
-    const blocked = createGithubClient(config, { fetchImpl: async () => new Response(null, { status: 302, headers: { location } }) });
-    await assert.rejects(blocked.logs('org/repo', 101), /Unrecognized/);
-  }
-});
-
 test('public API uses no token; rate-limit reset prevents more network requests', async () => {
   let calls = 0;
   const client = createGithubClient(config, { now: () => 1000, fetchImpl: async (url, options) => {
@@ -86,37 +66,15 @@ test('public API uses no token; rate-limit reset prevents more network requests'
   assert.equal(client.blockedUntil(), 121000);
 });
 
-test('logs are bounded and safe console findings exclude arbitrary secrets and distinguish unannotated matches', async () => {
-  const client = createGithubClient(config, { fetchImpl: async url => url.startsWith('https://api.github.com/')
-    ? new Response(null, { status: 302, headers: { location: 'https://example.blob.core.windows.net/log' } })
-    : new Response('##[error]Tag must match package.json private-value\n' + 'x'.repeat(2 * 1024 * 1024)) });
-  const log = await client.logs('org/repo', 101);
-  assert.equal(log.truncated, true);
-  assert.ok(Buffer.byteLength(log.text) <= 2 * 1024 * 1024);
-  const result = workflowLogFindings(log.text, log.truncated);
-  assert.equal(result.findings[0].id, 'version-mismatch');
-  assert.equal(result.findings[0].confidence, 'observed');
-  assert.doesNotMatch(JSON.stringify(result), /private-value/);
-  const echo = workflowLogFindings('echo Tag must match package.json');
-  assert.equal(echo.findings[0].confidence, 'suspected');
-  assert.equal(workflowLogFindings('##[error]unknown private-value').findings[0].id, 'unclassified-error');
-});
-
-test('monitor retains last successful snapshot after failure; log analysis only for allowlisted completed jobs', async () => {
-  let fail = false, logCalls = 0;
+test('monitor retains last successful snapshot after failure', async () => {
+  let fail = false;
   const client = { json: async route => {
     if (fail) throw Error('network');
     return { value: route.includes('/attempts/') ? { jobs: [job(101, 6), { ...job(102, 7), status: 'in_progress' }] } : { workflow_runs: [run] } };
-  }, logs: async () => { logCalls++; return { text: '##[error]ENOSPC hidden-data', truncated: false }; } };
+  } };
   const monitor = createGithubMonitor({ config, client });
   await monitor.poll();
   assert.equal(monitor.report().jobs.length, 2);
-  assert.equal((await monitor.analyze('unknown')).status, 'not-found');
-  assert.equal((await monitor.analyze('org:repo:102')).status, 'not-completed');
-  const first = await monitor.analyze('org:repo:101');
-  assert.equal(first.findings[0].id, 'disk-full');
-  assert.deepEqual(await monitor.analyze('org:repo:101'), first);
-  assert.equal(logCalls, 1);
   fail = true;
   await monitor.poll();
   assert.equal(monitor.report().status, 'unavailable');
@@ -125,15 +83,14 @@ test('monitor retains last successful snapshot after failure; log analysis only 
   assert.equal(createGithubMonitor().report().status, 'disabled');
 });
 
-test('GitHub endpoints are read-only, optional and reject cross-site analysis requests', async () => {
+test('GitHub endpoints are read-only and optional', async () => {
   const github = createGithubMonitor();
-  const server = createServer(async () => ({}), null, null, github);
+  const server = createServer(async () => ({}), null, github);
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
     assert.equal((await (await fetch(base + '/api/github/jobs')).json()).status, 'disabled');
     assert.equal((await fetch(base + '/api/github/diagnose?job=unknown')).status, 404);
-    assert.equal((await fetch(base + '/api/github/diagnose?job=unknown', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
     assert.equal((await fetch(base + '/api/github/jobs', { method: 'POST' })).status, 405);
     assert.equal((await fetch(base + '/github.js')).status, 200);
   } finally { server.close(); await once(server, 'close'); }

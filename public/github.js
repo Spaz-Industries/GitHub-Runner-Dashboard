@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  let pending = false, selected = null, request = 0;
+  let pending = false;
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
     if (text !== undefined) element.textContent = text;
@@ -9,28 +9,42 @@
     return element;
   };
   const time = value => value ? new Date(value).toLocaleString() : '—';
+  function formatDuration(startIso, endIso, active = false) {
+    const startMs = Date.parse(startIso || '');
+    if (!Number.isFinite(startMs)) return '—';
+    const endMs = endIso ? Date.parse(endIso) : (active ? Date.now() : NaN);
+    if (!Number.isFinite(endMs)) return '—';
+    const total = Math.max(0, Math.floor((endMs - startMs) / 1000));
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    if (days > 0) return days + 'd ' + hours + 'h ' + minutes + 'm';
+    if (hours > 0) return hours + 'h ' + minutes + 'm ' + seconds + 's';
+    if (minutes > 0) return minutes + 'm ' + seconds + 's';
+    return seconds + 's';
+  }
   const result = job => job.conclusion || job.status || 'unknown';
   const badge = job => node('span', result(job), 'badge ' + (job.conclusion === 'success' ? 'listening'
     : job.conclusion === 'failure' ? 'stopped' : job.status === 'in_progress' ? 'busy' : 'unknown'));
   function detail(job) {
-    selected = job; request++;
     $('github-detail-title').textContent = job.jobName || 'Workflow job';
     const fields = [['Repository', job.repository], ['Workflow', job.workflow], ['Run / attempt', job.runId + ' / ' + job.attempt],
       ['Job ID', job.jobId], ['Local mapping', job.localRunnerId], ['GitHub runner', job.runnerName + ' (#' + job.githubRunnerId + ')'],
       ['Branch / ref', job.branch], ['Commit', job.commit], ['Pull requests', job.pullRequests.join(', ')],
       ['GitHub status', job.status], ['GitHub conclusion', job.conclusion || 'Not completed / unknown'],
-      ['Started', time(job.startedAt)], ['Completed', time(job.completedAt)]];
+      ['Started', time(job.startedAt)], ['Completed', time(job.completedAt)],
+      ['Duration', formatDuration(job.startedAt, job.completedAt, job.status === 'in_progress')]];
     $('github-fields').replaceChildren(...fields.flatMap(([name, value]) => [node('dt', name), node('dd', value || '—')]));
     $('github-link').href = 'https://github.com/' + job.repository + '/actions/runs/' + job.runId + '/job/' + job.jobId;
     $('github-steps').replaceChildren(...job.steps.map(step => {
       const row = node('div', undefined, 'github-step');
-      row.append(node('span', step.number + '. ' + step.name), badge(step));
+      const meta = node('span', undefined, 'github-step-meta');
+      meta.append(node('span', formatDuration(step.startedAt, step.completedAt, step.status === 'in_progress'), 'pid muted'), badge(step));
+      row.append(node('span', step.number + '. ' + step.name), meta);
       return row;
     }), ...(job.stepsLimited ? [node('p', 'Step list limited to 200.', 'muted')] : []),
     ...(!job.steps.length ? [node('p', 'No step metadata available.', 'muted')] : []));
-    $('github-analyze').disabled = job.status !== 'completed';
-    $('github-analysis-status').textContent = job.status === 'completed' ? '' : 'Log analysis is available after completion.';
-    $('github-findings').replaceChildren();
     $('github-detail').showModal();
   }
   function row(job) {
@@ -40,7 +54,8 @@
     outcome.append(badge(job));
     const button = node('button', 'Details', 'jobs-details-button');
     button.type = 'button'; button.addEventListener('click', () => detail(job)); action.append(button);
-    tr.append(label, node('td', job.localRunnerId), outcome, node('td', time(job.startedAt)), action);
+    tr.append(label, node('td', job.localRunnerId), outcome, node('td', time(job.startedAt)),
+      node('td', formatDuration(job.startedAt, job.completedAt, job.status === 'in_progress'), 'pid'), action);
     return tr;
   }
   async function refresh() {
@@ -70,40 +85,7 @@
       $('github-rows').replaceChildren(); $('github-table').hidden = true; $('github-empty').hidden = true;
     } finally { pending = false; }
   }
-  async function analyze() {
-    if (!selected || selected.status !== 'completed') return;
-    const id = ++request;
-    $('github-analyze').disabled = true;
-    $('github-analysis-status').textContent = 'Analyzing workflow console…';
-    $('github-findings').replaceChildren();
-    try {
-      const response = await fetch('/api/github/diagnose?' + new URLSearchParams({ job: selected.key }), { cache: 'no-store', signal: AbortSignal.timeout(40000) });
-      if (!response.ok) throw Error('Unavailable');
-      const data = await response.json();
-      if (request !== id) return;
-      if (data.status !== 'ok') {
-        $('github-analysis-status').textContent = data.status === 'busy' ? 'Analysis busy or cooling down. Try again shortly.'
-          : data.status === 'rate-limited' ? 'GitHub rate limit reached. Try after the reset.'
-          : 'Log unavailable; open the job in GitHub for more information.';
-        return;
-      }
-      $('github-analysis-status').textContent = data.errorAnnotations + ' error annotation(s)' +
-        (data.truncated ? ' · First 2 MiB only; output truncated' : '') +
-        (!data.findings.length ? ' · No recognized signatures; inspect GitHub for the actual cause.' : '');
-      $('github-findings').replaceChildren(...data.findings.map(finding => {
-        const card = node('article', undefined, 'insight');
-        card.append(node('span', finding.confidence === 'observed' ? 'Annotated signal' : 'Needs investigation', 'badge attention'),
-          node('h3', finding.title), node('p', finding.count + ' matching line(s)', 'muted'),
-          node('p', finding.evidence), node('h4', 'Recommended action'), node('p', finding.action));
-        return card;
-      }));
-    } catch {
-      if (request === id) $('github-analysis-status').textContent = 'Unable to analyze this log. Open the job in GitHub.';
-    } finally { if (request === id) $('github-analyze').disabled = false; }
-  }
   $('github-close').addEventListener('click', () => $('github-detail').close());
-  $('github-detail').addEventListener('close', () => { selected = null; request++; });
-  $('github-analyze').addEventListener('click', analyze);
   $('github-refresh').addEventListener('click', refresh);
   $('refresh').addEventListener('click', refresh);
   $('auto').addEventListener('change', () => { if ($('auto').checked) void refresh(); });
