@@ -4,6 +4,7 @@
   const pageSize = 25;
   let offset = 0, q = '', state = 'all', total = 0;
   let controller, requestId = 0;
+  let liveTimers = [], detailTimer = null;
   const labels = { observed_running: 'Last observed running', worker_exited: 'Worker exited' };
   const collectionLabels = { waiting: 'Waiting for first observation', ok: 'Collection healthy',
     partial: 'Partial observation — history may be stale', unavailable: 'Collection unavailable — history may be stale' };
@@ -13,43 +14,40 @@
     if (className) el.className = className;
     return el;
   }
-  function time(value) {
-    if (!value) return '—';
-    const date = new Date(value);
-    return Number.isFinite(date.getTime()) ? date.toLocaleString() : 'Unknown';
-  }
-  function formatDuration(startIso, endIso, active) {
-    const startMs = Date.parse(startIso || '');
-    if (!Number.isFinite(startMs)) return '—';
-    const endMs = endIso ? Date.parse(endIso) : (active ? Date.now() : NaN);
-    if (!Number.isFinite(endMs)) return '—';
-    const total = Math.max(0, Math.floor((endMs - startMs) / 1000));
-    const days = Math.floor(total / 86400);
-    const hours = Math.floor((total % 86400) / 3600);
-    const minutes = Math.floor((total % 3600) / 60);
-    const seconds = total % 60;
-    if (days > 0) return days + 'd ' + hours + 'h ' + minutes + 'm';
-    if (hours > 0) return hours + 'h ' + minutes + 'm ' + seconds + 's';
-    if (minutes > 0) return minutes + 'm ' + seconds + 's';
-    return seconds + 's';
-  }
+  const fmt = () => globalThis.DashboardFormat;
+  function time(value) { return fmt().formatDateTime(value); }
+  function jobStart(job) { return job.processStartedAt || job.firstSeenAt; }
   function jobDuration(job) {
-    return formatDuration(job.processStartedAt || job.firstSeenAt, job.exitObservedAt, job.state === 'observed_running');
+    return fmt().formatDuration(jobStart(job), job.exitObservedAt, job.state === 'observed_running');
+  }
+  function tickTimers() {
+    const f = fmt();
+    if (!f) return;
+    const now = Date.now();
+    for (const timer of liveTimers) timer.node.textContent = f.formatElapsed(now - timer.startMs);
+    if (detailTimer) detailTimer.node.textContent = f.formatElapsed(now - detailTimer.startMs);
   }
   function statusLabel(job) { return labels[job.state] || 'Unknown'; }
   function detail(job) {
+    detailTimer = null;
     $('job-detail-title').textContent = 'Execution #' + job.id;
     $('job-detail-observation').textContent =
       'Snapshot from the selected row. Refresh and reopen to check for new observations.';
+    const startIso = jobStart(job);
     const fields = [
       ['Runner', job.runnerName], ['Runner identity', job.runnerId], ['Worker PID', job.pid],
-      ['Observed state', statusLabel(job)], ['Duration', jobDuration(job)],
-      ['Worker process created', time(job.processStartedAt)],
-      ['First seen', time(job.firstSeenAt)], ['Last seen', time(job.lastSeenAt)],
-      ['Exit observed', time(job.exitObservedAt)], ['GitHub conclusion', 'Unknown']
+      ['Observed state', statusLabel(job)], ['Started', time(startIso)], ['Duration', jobDuration(job)]
     ];
-    $('job-detail-fields').replaceChildren(...fields.flatMap(([name, value]) =>
-      [node('dt', name), node('dd', value ?? 'Unknown')]));
+    const items = [];
+    for (const [name, value] of fields) {
+      const dd = node('dd', value ?? 'Unknown');
+      if (name === 'Duration' && job.state === 'observed_running' && !job.exitObservedAt) {
+        const startMs = Date.parse(startIso || '');
+        if (Number.isFinite(startMs)) detailTimer = { node: dd, startMs };
+      }
+      items.push(node('dt', name), dd);
+    }
+    $('job-detail-fields').replaceChildren(...items);
     $('job-detail').showModal();
   }
   function row(job) {
@@ -59,14 +57,19 @@
     const badge = node('td');
     badge.append(node('span', statusLabel(job), 'badge ' +
       (job.state === 'observed_running' ? 'observed-running' : job.state === 'worker_exited' ? 'worker-exited' : 'unknown')));
+    const startIso = jobStart(job);
+    const durCell = node('td', jobDuration(job), 'pid' + (job.state === 'observed_running' ? ' duration-active' : ''));
+    if (job.state === 'observed_running' && !job.exitObservedAt) {
+      const startMs = Date.parse(startIso || '');
+      if (Number.isFinite(startMs)) liveTimers.push({ node: durCell, startMs });
+    }
     const action = node('td');
     const button = node('button', 'Details', 'jobs-details-button');
     button.type = 'button';
     button.setAttribute('aria-label', 'Details for execution ' + job.id);
     button.addEventListener('click', () => detail(job));
     action.append(button);
-    tr.append(name, badge, node('td', job.pid, 'pid'), node('td', time(job.processStartedAt || job.firstSeenAt)),
-      node('td', jobDuration(job), 'pid'), action);
+    tr.append(name, badge, node('td', job.pid, 'pid'), node('td', time(startIso), 'nowrap'), durCell, action);
     return tr;
   }
   function renderCollection(collection, activeTotal) {
@@ -82,6 +85,7 @@
   }
   function render(data) {
     total = data.total;
+    liveTimers = [];
     renderCollection(data.collection, data.activeTotal);
     $('jobs-rows').replaceChildren(...data.jobs.map(row));
     $('jobs-empty').hidden = data.jobs.length > 0;
@@ -94,6 +98,7 @@
   }
   function unavailable() {
     // Do not display previous rows as though they match the latest filter.
+    liveTimers = [];
     $('jobs-collection').textContent = 'Unable to load job history. Refresh to retry.';
     $('jobs-active').textContent = 'History unavailable';
     $('jobs-active').className = 'badge unknown';
@@ -143,7 +148,8 @@
     offset = 0;
     void refreshJobs(true);
   }
-  $('job-detail-close').addEventListener('click', () => $('job-detail').close());
+  $('job-detail-close').addEventListener('click', () => { detailTimer = null; $('job-detail').close(); });
+  $('job-detail').addEventListener('close', () => { detailTimer = null; });
   $('jobs-filter').addEventListener('submit', event => { event.preventDefault(); applyFilters(); });
   $('jobs-state').addEventListener('change', applyFilters);
   $('jobs-prev').addEventListener('click', () => {
@@ -155,5 +161,6 @@
   $('refresh').addEventListener('click', () => { void refreshJobs(true); });
   $('auto').addEventListener('change', () => { if ($('auto').checked) void refreshJobs(); });
   setInterval(() => { if ($('auto').checked) void refreshJobs(); }, 5000);
+  setInterval(tickTimers, 1000);
   void refreshJobs();
 })();

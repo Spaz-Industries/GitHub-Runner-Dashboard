@@ -97,7 +97,7 @@ function summarizeLocal(jobsRange, winStart, winEnd, config, filterLower) {
 
   for (const job of jobsRange.jobs) {
     if (!matchesRunner(filterLower, job.runnerName, job.runnerId)) continue;
-    const startMs = parseMs(job.firstSeenAt);
+    const startMs = parseMs(job.processStartedAt) ?? parseMs(job.firstSeenAt);
     if (startMs === null || startMs > winEnd) continue;
     const exitMs = parseMs(job.exitObservedAt);
     const endMs = exitMs !== null ? exitMs : winEnd;

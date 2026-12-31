@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 test('trends UI renders local utilization, buckets, GitHub outcomes, filters and handles errors safely', async () => {
+  const formatScript = await readFile(new URL('../public/format.js', import.meta.url), 'utf8');
   const script = await readFile(new URL('../public/trends.js', import.meta.url), 'utf8');
   const nodes = new Map(), calls = [];
   const node = () => ({ children: [], events: {}, attrs: {}, value: '',
@@ -55,7 +56,7 @@ test('trends UI renders local utilization, buckets, GitHub outcomes, filters and
   };
   const settle = () => new Promise(resolve => setImmediate(resolve));
 
-  runInNewContext(script, { document: { getElementById: get, createElement: node }, fetch, AbortSignal, URLSearchParams, setInterval() {} });
+  runInNewContext(formatScript + '\n' + script, { document: { getElementById: get, createElement: node }, fetch, AbortSignal, URLSearchParams, setInterval() {} });
   await settle();
 
   assert.match(calls[0], /\/api\/trends\?window=7d&runner=/);
