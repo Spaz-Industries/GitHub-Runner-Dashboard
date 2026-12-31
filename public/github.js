@@ -87,6 +87,7 @@
       const descriptions = { disabled: 'Not configured. Local monitoring remains active. See README for optional configuration.',
         'configuration-error': 'Configuration invalid. Check the private github.json file and restart.',
         waiting: 'Waiting for the initial GitHub observation.',
+        partial: 'Partial GitHub metadata' + (data.lastError ? ' (' + data.lastError + ')' : '') + '.',
         unavailable: 'GitHub query unavailable' + (data.lastError ? ' (' + data.lastError + ')' : '') + '; any displayed metadata is from the last successful poll.',
         'rate-limited': 'GitHub rate limit reached; displaying the last successful poll.',
         ok: 'GitHub metadata received.' };

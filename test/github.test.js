@@ -159,7 +159,7 @@ test('monitor persists last successful jobs across restarts, surfaces safe HTTP 
     assert.equal(restarted.report().jobs[0].jobId, 301);
     await restarted.poll();
     assert.equal(restarted.report().status, 'unavailable');
-    assert.equal(restarted.report().lastError, 'HTTP 403');
+    assert.equal(restarted.report().lastError, 'org/repo: HTTP 403');
     assert.equal(restarted.report().jobs.length, 1);
 
     // Refresh view triggers a retry respecting cooldown
@@ -172,6 +172,53 @@ test('monitor persists last successful jobs across restarts, surfaces safe HTTP 
     assert.equal(calls, 3);
     await restarted.stop();
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('monitor re-polls automatically when an in-progress job is present until it completes', async () => {
+  let polls = 0;
+  const client = { json: async route => {
+    if (!route.includes('/attempts/')) {
+      polls++;
+      return { value: { workflow_runs: [{ ...run, status: polls === 1 ? 'in_progress' : 'completed' }] } };
+    }
+    return {
+      value: {
+        jobs: [polls === 1
+          ? { ...job(401, 6), status: 'in_progress', conclusion: null, completed_at: null }
+          : { ...job(401, 6), status: 'completed', conclusion: 'success' }]
+      }
+    };
+  } };
+  const monitor = createGithubMonitor({ config, client, intervalMs: 1800000, activePollMs: 30, retryMs: 0 });
+  await monitor.poll();
+  assert.equal(monitor.report().jobs[0].status, 'in_progress');
+  await new Promise(resolve => setTimeout(resolve, 90));
+  assert.equal(polls, 2);
+  assert.equal(monitor.report().jobs[0].status, 'completed');
+  assert.equal(monitor.report().jobs[0].conclusion, 'success');
+  await monitor.stop();
+});
+
+test('multi-repo collection preserves working repo jobs and names the failing repo in partial status', async () => {
+  const multi = parseGithubConfig({
+    repositories: [
+      { repository: 'Org/Good', runners: [{ githubRunnerId: 6, localRunnerId: 'r-1' }] },
+      { repository: 'Org/Missing', runners: [{ githubRunnerId: 6, localRunnerId: 'r-1' }] }
+    ]
+  });
+  const client = createGithubClient(multi, {
+    fetchImpl: async url => {
+      if (url.includes('/org/missing/')) return new Response('not found', { status: 404 });
+      return reply(url.includes('/attempts/') ? { jobs: [job(501, 6)] } : { workflow_runs: [run] });
+    }
+  });
+  const monitor = createGithubMonitor({ config: multi, client, retryMs: 0, activePollMs: 0 });
+  await monitor.poll();
+  assert.equal(monitor.report().status, 'partial');
+  assert.equal(monitor.report().lastError, 'org/missing: HTTP 404');
+  assert.equal(monitor.report().jobs.length, 1);
+  assert.equal(monitor.report().jobs[0].repository, 'org/good');
+  await monitor.stop();
 });
 
 test('GET /api/github/jobs?refresh=1 triggers refresh and rejects cross-site requests', async () => {
